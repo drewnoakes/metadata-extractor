@@ -312,6 +312,36 @@ public class IsoBoxIteratorTest
     }
 
     @Test
+    public void testInputEndingBetweenTheBoxesOfAContainerNamesTheContainer() throws Exception
+    {
+        IsoBoxIterator boxes = iterate(join(header(108, "moov"), box("mvhd", new byte[] {1})));
+        boxes.next();
+        IsoBoxIterator children = boxes.children();
+        assertEquals("mvhd", children.next().type);
+        try {
+            children.next();
+            fail();
+        } catch (TruncatedInputException e) {
+            assertEquals("Box 'moov' declares 100 bytes of payload, but the input ends before that", e.getMessage());
+        }
+    }
+
+    @Test
+    public void testHeaderCutOffInsideAContainerIsReported() throws Exception
+    {
+        IsoBoxIterator boxes = iterate(join(header(108, "moov"), box("mvhd", new byte[] {1}), new byte[] {0, 0, 0}));
+        boxes.next();
+        IsoBoxIterator children = boxes.children();
+        children.next();
+        try {
+            children.next();
+            fail();
+        } catch (TruncatedInputException e) {
+            assertEquals("Box header at 17 is cut off by the end of input", e.getMessage());
+        }
+    }
+
+    @Test
     public void testOtherBytesTooFewForABoxHeaderAreAnError() throws Exception
     {
         IsoBoxIterator boxes = iterate(box("udta", join(box("name", new byte[] {1}), new byte[] {0, 0, 0, 1})));

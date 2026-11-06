@@ -57,6 +57,8 @@ public final class IsoBoxIterator
     private final SequentialReader _reader;
     private final long _end;
     private final int _depth;
+    @Nullable
+    private final IsoBox _container;
 
     @Nullable
     private IsoBox _box;
@@ -103,9 +105,15 @@ public final class IsoBoxIterator
     /** As {@link #IsoBoxIterator(SequentialReader, long)}, for boxes {@code depth} levels below the top level. */
     IsoBoxIterator(@NotNull SequentialReader reader, long end, int depth)
     {
+        this(reader, end, depth, null);
+    }
+
+    private IsoBoxIterator(@NotNull SequentialReader reader, long end, int depth, @Nullable IsoBox container)
+    {
         _reader = reader;
         _end = end;
         _depth = depth;
+        _container = container;
     }
 
     private static SequentialReader motorola(SequentialReader reader)
@@ -167,8 +175,12 @@ public final class IsoBoxIterator
         } catch (TruncatedInputException e) {
             throw e;
         } catch (EOFException e) {
-            if (_end == -1 && _reader.getPosition() == start)
-                return null;
+            if (_reader.getPosition() == start) {
+                if (_end == -1)
+                    return null;
+                if (_container != null)
+                    throw truncated(_container);
+            }
             throw new TruncatedInputException("Box header at " + start + " is cut off by the end of input");
         }
         if (box.payloadSize < 0 && box.size != -1)
@@ -247,11 +259,11 @@ public final class IsoBoxIterator
     @NotNull
     public IsoBoxIterator children() throws IOException
     {
-        current();
+        IsoBox box = current();
         if (_depth >= MAX_DEPTH)
             throw new IOException("Maximum box nesting depth exceeded");
         SequentialReader buffer = _payload == null ? null : _payload.inputView();
-        return new IsoBoxIterator(buffer != null ? buffer : _reader, _payloadEnd, _depth + 1);
+        return new IsoBoxIterator(buffer != null ? buffer : _reader, _payloadEnd, _depth + 1, box);
     }
 
     /** The error for a payload that the input ends inside of. */
