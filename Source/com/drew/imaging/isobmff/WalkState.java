@@ -19,7 +19,6 @@
  */
 package com.drew.imaging.isobmff;
 
-import com.drew.lang.RandomAccessReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
 
@@ -37,9 +36,8 @@ final class WalkState
     /** The ranges asked for and not served yet. */
     @NotNull
     final Ranges ranges = new Ranges();
-    /** The reader to read ranges by position with, when the input allows that. */
-    @Nullable
-    RandomAccessReader seek;
+    /** Whether the walk can read ranges by position at the end. */
+    boolean seekable;
     /** How many of the walk's locating boxes (see {@link IsoBoxReader#getLocatingPaths}) have not been read yet. */
     int locatingLeft;
     /** Which of the walk's locating boxes have been read, by index. */
