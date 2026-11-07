@@ -19,6 +19,7 @@
  */
 package com.drew.imaging.isobmff;
 
+import com.drew.lang.SequentialByteArrayReader;
 import com.drew.lang.SequentialReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
@@ -309,7 +310,8 @@ public final class IsoBoxContext
     public interface RangeReader
     {
         /**
-         * @param box  the box the range lies in, typically {@code mdat}
+         * @param box  the box the range lies in, typically {@code mdat}, or the file context when
+         *             the range was read by position rather than on the way through a box
          * @param data a reader limited to the range; whatever is not read is skipped
          */
         void read(@NotNull IsoBoxContext box, @NotNull SequentialReader data) throws IOException;
@@ -319,7 +321,10 @@ public final class IsoBoxContext
      * Asks for {@code length} bytes at input position {@code offset}, for data that structure
      * boxes locate rather than a path, such as HEIF items or track samples. The walk hands them
      * to {@code reader} when it passes that position inside a box no reader is registered for,
-     * skipping everything else. A range the walk has already passed stays pending; see
+     * skipping everything else. A range in a box the walk has kept (see
+     * {@link IsoBoxReader#getLocatingPaths}) is read at once. A range the walk has already passed
+     * is read by position at the end when the input allows that (see
+     * {@link IsoBoxReaders#read(java.io.File, IsoBoxContext)}), and stays pending otherwise; see
      * {@link IsoBoxReaders#readRanges}.
      */
     public void requestRange(long offset, long length, @NotNull RangeReader reader)
@@ -328,7 +333,46 @@ public final class IsoBoxContext
             addError("Range of " + length + " bytes at input offset " + offset + " is not valid; not read");
             return;
         }
-        _walk.ranges.add(new Ranges.Range(offset, length, reader));
+        Ranges.Range range = new Ranges.Range(offset, length, reader);
+        Retained kept = _walk.retained(offset, length);
+        if (kept != null) {
+            kept.serve(range);
+            return;
+        }
+        _walk.ranges.add(range);
+    }
+
+    /** A top-level box the walk kept in memory for ranges asked for after passing it. */
+    static final class Retained
+    {
+        @NotNull
+        final IsoBoxContext context;
+        final long offset;
+        @NotNull
+        final byte[] bytes;
+
+        Retained(@NotNull IsoBoxContext context, @NotNull byte[] bytes)
+        {
+            this.context = context;
+            this.offset = context.box().payloadOffset;
+            this.bytes = bytes;
+        }
+
+        boolean covers(long start, long length)
+        {
+            return start >= offset && length <= bytes.length && start - offset <= bytes.length - length;
+        }
+
+        void serve(@NotNull Ranges.Range range)
+        {
+            int from = (int) (range.offset - offset);
+            SequentialReader data = new BoundedSequentialReader(new SequentialByteArrayReader(bytes, from), from, from + range.length, context.box());
+            try {
+                range.reader.read(context, data);
+            } catch (IOException e) {
+                context.addError("Error reading range at input offset " + range.offset + ": " + e.getMessage(), e);
+            }
+        }
     }
 
     /**

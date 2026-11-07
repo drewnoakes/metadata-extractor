@@ -301,6 +301,14 @@ public final class IsoSamples
                 return paths;
             }
 
+            /** The samples of {@code moov}'s tracks; a fragment's samples follow its {@code moof}. */
+            @NotNull
+            @Override
+            public Iterable<String> getLocatingPaths()
+            {
+                return Collections.singletonList("moov");
+            }
+
             @Override
             public void readBox(@NotNull IsoBoxContext box) throws IOException
             {
