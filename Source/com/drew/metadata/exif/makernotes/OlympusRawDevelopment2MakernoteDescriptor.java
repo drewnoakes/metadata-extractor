@@ -152,14 +152,14 @@ public class OlympusRawDevelopment2MakernoteDescriptor extends TagDescriptor<Oly
     @Nullable
     public String getRawDevPmBwFilterDescription()
     {
-        return getIndexedDescription(TagRawDevPmBwFilter,
+        return getIndexedDescription(TagRawDevPmBwFilter, 1,
             "Neutral", "Yellow", "Orange", "Red", "Green");
     }
 
     @Nullable
     public String getRawDevPmPictureToneDescription()
     {
-        return getIndexedDescription(TagRawDevPmPictureTone,
+        return getIndexedDescription(TagRawDevPmPictureTone, 1,
             "Neutral", "Sepia", "Blue", "Purple", "Green");
     }
 
