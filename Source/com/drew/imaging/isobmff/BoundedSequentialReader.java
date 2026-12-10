@@ -225,10 +225,7 @@ final class BoundedSequentialReader extends SequentialReader
         int toRead = (int) Math.min(count, remaining());
         if (toRead == 0)
             return 0;
-        int read = source().getBytesUpTo(buffer, offset, toRead);
-        if (read < toRead && _end != -1 && _box.payloadSize != -1)
-            throw IsoBoxIterator.truncated(_box);
-        return read;
+        return source().getBytesUpTo(buffer, offset, toRead);
     }
 
     @Override
@@ -244,6 +241,10 @@ final class BoundedSequentialReader extends SequentialReader
             } catch (EOFException e) {
                 throw truncated(e);
             }
+            return;
+        }
+        if (_end == -1 && source instanceof BoundedSequentialReader) {
+            source.skip(n);
             return;
         }
         if (!IsoBoxIterator.skipVerified(source, n))

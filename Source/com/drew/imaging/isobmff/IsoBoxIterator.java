@@ -51,7 +51,7 @@ public final class IsoBoxIterator
 {
     /** The deepest nesting {@link #children()} allows. */
     public static final int MAX_DEPTH = 64;
-    private static final int MAX_EOF_PAYLOAD_SIZE = 16 * 1024 * 1024;
+    static final int MAX_EOF_PAYLOAD_SIZE = 16 * 1024 * 1024;
 
     @NotNull
     private final SequentialReader _reader;
@@ -166,8 +166,16 @@ public final class IsoBoxIterator
                 byte[] header = new byte[8];
                 header[0] = _reader.getByte();
                 int rest = _reader.getBytesUpTo(header, 1, 7);
-                if (rest == 3 && header[0] == 0 && header[1] == 0 && header[2] == 0 && header[3] == 0)
-                    return null;
+                if (rest == 3 && header[0] == 0 && header[1] == 0 && header[2] == 0 && header[3] == 0) {
+                    try {
+                        _reader.getByte();
+                    } catch (TruncatedInputException e) {
+                        throw e;
+                    } catch (EOFException e) {
+                        return null;
+                    }
+                    throw new TruncatedInputException("Box header at " + start + " is cut off by the end of input");
+                }
                 if (rest < 7)
                     throw new TruncatedInputException("Box header at " + start + " is cut off by the end of input");
                 box = new IsoBox(_reader, -1, start, header);
@@ -322,10 +330,19 @@ public final class IsoBoxIterator
                 return payload.toByteArray();
             }
             int read = reader.getBytesUpTo(chunk, 0, toRead);
-            if (read == 0)
-                return payload.toByteArray();
-            payload.write(chunk, 0, read);
-            total += read;
+            if (read == 0) {
+                try {
+                    payload.write(reader.getByte());
+                    total++;
+                } catch (TruncatedInputException e) {
+                    throw e;
+                } catch (EOFException e) {
+                    return payload.toByteArray();
+                }
+            } else {
+                payload.write(chunk, 0, read);
+                total += read;
+            }
         }
     }
 }

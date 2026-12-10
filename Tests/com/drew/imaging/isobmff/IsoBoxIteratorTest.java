@@ -729,6 +729,33 @@ public class IsoBoxIteratorTest
         assertArrayEquals(new byte[] {7}, children2.payloadBytes());
     }
 
+    @Test
+    public void testSkipOnNestedSizeZeroBoxPropagatesEnclosingTruncation() throws Exception
+    {
+        byte[] bytes = join(header(24, "moov"), header(0, "free"), new byte[] {1, 2});
+        IsoBoxIterator outer = iterate(bytes);
+        assertNotNull(outer.next());
+        IsoBoxIterator inner = new IsoBoxIterator(outer.payload(), -1);
+        assertNotNull(inner.next());
+        try {
+            inner.payload().skip(5);
+            fail("Expected TruncatedInputException");
+        } catch (TruncatedInputException expected) {
+            // expected
+        }
+    }
+
+    @Test
+    public void testGetBytesUpToReturnsAvailableBytesOnTruncatedPayload() throws Exception
+    {
+        IsoBoxIterator iterator = iterate(join(header(18, "test"), new byte[] {1, 2}));
+        assertNotNull(iterator.next());
+        byte[] buf = new byte[10];
+        assertEquals(2, iterator.payload().getBytesUpTo(buf, 0, 10));
+        assertEquals(1, buf[0]);
+        assertEquals(2, buf[1]);
+    }
+
     private static IsoBoxIterator iterate(byte[] bytes)
     {
         return new IsoBoxIterator(new ByteArrayInputStream(bytes));

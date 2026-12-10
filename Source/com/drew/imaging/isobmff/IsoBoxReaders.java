@@ -206,10 +206,10 @@ public final class IsoBoxReaders
             }
             byte[] bytes;
             if (box.payloadSize == -1) {
-                long limit = Math.min(_maxBufferedPayload, Integer.MAX_VALUE);
+                long limit = Math.min(_maxBufferedPayload, IsoBoxIterator.MAX_EOF_PAYLOAD_SIZE);
                 try {
                     bytes = IsoBoxIterator.readToEnd(boxes.payload(), limit,
-                        "Box '" + box.type + "' payload exceeds the " + _maxBufferedPayload
+                        "Box '" + box.type + "' payload exceeds the " + limit
                             + " byte limit for several readers; skipped");
                 } catch (IsoBoxIterator.PayloadLimitExceededException e) {
                     context.addError(e.getMessage());
