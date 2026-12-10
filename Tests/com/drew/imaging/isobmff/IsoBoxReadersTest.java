@@ -685,6 +685,47 @@ public class IsoBoxReadersTest
     }
 
     @Test
+    public void testNullTerminatedReadOnARangeReadByPositionDoesNotAllocateMaxLength() throws Exception
+    {
+        final byte[] file = join(box("mdat", new byte[] {'o', 'k', 0, 'x'}), box("moov", box("stco", new byte[0])));
+        IsoInput.Seekable input = new IsoInput.Seekable()
+        {
+            @Override
+            public long length()
+            {
+                return file.length;
+            }
+
+            @Override
+            public void read(long position, @NotNull byte[] buffer, int offset, int count)
+            {
+                System.arraycopy(file, (int) position, buffer, offset, count);
+            }
+        };
+        final List<String> got = new ArrayList<String>();
+        IsoBoxReader reader = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box)
+            {
+                box.requestRange(8, 4, new IsoBoxContext.RangeReader()
+                {
+                    @Override
+                    public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader reader) throws IOException
+                    {
+                        got.add(new String(reader.getNullTerminatedBytes(Integer.MAX_VALUE, false), "ISO-8859-1"));
+                        got.add(String.valueOf((char) reader.getByte()));
+                    }
+                });
+            }
+        }, "moov/stco");
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(reader)).read(input, IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Arrays.asList("ok", "x"), got);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
     public void testNothingIsKeptWhenTheInputIsReadByPosition() throws Exception
     {
         List<String> got = new ArrayList<String>();

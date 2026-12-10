@@ -248,7 +248,7 @@ public final class IsoBoxReaders
             try {
                 byte[] bytes = new byte[(int) range.length];
                 input.read(range.offset, bytes, 0, bytes.length);
-                range.reader.read(root, new SequentialByteArrayReader(bytes));
+                range.reader.read(root, new OffsetByteArrayReader(bytes, 0, 0));
             } catch (IOException e) {
                 root.addError("Error reading range at input offset " + range.offset + ": " + e.getMessage(), e);
             }
