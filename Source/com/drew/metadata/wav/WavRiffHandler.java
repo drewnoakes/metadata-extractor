@@ -2,6 +2,7 @@ package com.drew.metadata.wav;
 
 import com.drew.imaging.riff.RiffHandler;
 import com.drew.lang.ByteArrayReader;
+import com.drew.lang.Charsets;
 import com.drew.lang.annotations.NotNull;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.MetadataException;
@@ -108,7 +109,11 @@ public class WavRiffHandler implements RiffHandler
                     _directory.addError("Error calculating duration: bytes per second not found");
                 }
             }else if (WavDirectory._tagIntegerMap.containsKey(fourCC)) {
-                _directory.setString(WavDirectory._tagIntegerMap.get(fourCC), new String(payload).substring(0, payload.length - 1));
+                // INFO values are NUL terminated, and writers pad with a further NUL to keep the chunk size even
+                int length = payload.length;
+                while (length > 0 && payload[length - 1] == 0)
+                    length--;
+                _directory.setString(WavDirectory._tagIntegerMap.get(fourCC), new String(payload, 0, length, Charsets.WINDOWS_1252));
             }
         } catch (IOException ex) {
             _directory.addError(ex.getMessage());
