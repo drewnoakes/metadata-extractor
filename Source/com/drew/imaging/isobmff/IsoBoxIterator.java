@@ -150,9 +150,22 @@ public final class IsoBoxIterator
         _done = true;
         IsoBox box;
         try {
-            if (endsWithQuickTimeTerminator(start))
-                return null;
-            box = new IsoBox(_reader, _end);
+            if (_end != -1) {
+                if (endsWithQuickTimeTerminator(start))
+                    return null;
+                box = new IsoBox(_reader, _end);
+            } else {
+                byte[] header = new byte[8];
+                header[0] = _reader.getByte();
+                int rest = _reader.getBytesUpTo(header, 1, 7);
+                if (rest == 3 && header[0] == 0 && header[1] == 0 && header[2] == 0 && header[3] == 0)
+                    return null;
+                if (rest < 7)
+                    throw new TruncatedInputException("Box header at " + start + " is cut off by the end of input");
+                box = new IsoBox(_reader, -1, start, header);
+            }
+        } catch (TruncatedInputException e) {
+            throw e;
         } catch (EOFException e) {
             if (_end == -1 && _reader.getPosition() == start)
                 return null;
@@ -216,7 +229,7 @@ public final class IsoBoxIterator
         payload();
         BoundedSequentialReader payload = _payload;
         if (_payloadEnd == -1)
-            return readToEnd(payload);
+            return readToEnd(payload, MAX_EOF_PAYLOAD_SIZE, "EOF-terminated box payload exceeds the 16 MiB limit");
         byte[] untouched = payload.takeUntouched();
         if (untouched != null)
             return untouched;
@@ -275,20 +288,32 @@ public final class IsoBoxIterator
         return _box;
     }
 
+    static final class PayloadLimitExceededException extends IOException
+    {
+        PayloadLimitExceededException(@NotNull String message)
+        {
+            super(message);
+        }
+    }
+
     @NotNull
-    private static byte[] readToEnd(@NotNull SequentialReader reader) throws IOException
+    static byte[] readToEnd(@NotNull SequentialReader reader, long maxBytes, @NotNull String limitMessage) throws IOException
     {
         ByteArrayOutputStream payload = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        long total = 0;
         while (true) {
-            byte value;
-            try {
-                value = reader.getByte();
-            } catch (EOFException e) {
+            int toRead = (int) Math.min(chunk.length, maxBytes - total);
+            if (toRead == 0) {
+                if (reader.getBytesUpTo(chunk, 0, 1) > 0)
+                    throw new PayloadLimitExceededException(limitMessage);
                 return payload.toByteArray();
             }
-            if (payload.size() == MAX_EOF_PAYLOAD_SIZE)
-                throw new IOException("EOF-terminated box payload exceeds the 16 MiB limit");
-            payload.write(value);
+            int read = reader.getBytesUpTo(chunk, 0, toRead);
+            if (read == 0)
+                return payload.toByteArray();
+            payload.write(chunk, 0, read);
+            total += read;
         }
     }
 }

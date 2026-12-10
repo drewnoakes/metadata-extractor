@@ -89,7 +89,7 @@ hands them to a callback.
 | Area | .NET | Java |
 | --- | --- | --- |
 | File-type brands | Kept in `QuickTimeFileTypeDirectory` | Included in `Cr3Directory` |
-| CR3 tag identifiers | Compressor/dimension tags use identifiers 1-5 | Brands use 1-3; compressor/dimension tags use 4-8 |
+| CR3 tag identifiers | Compressor/dimension tags use identifiers 1-5 | Brands use 1-3; compressor/dimension tags use 4-8; location tags use 9-12 |
 | Thumbnail/preview location | Not exposed | `Cr3Directory` has offset (from the start of the input) and length tags for both JPEGs |
 | Compressor version | ASCII, terminated at the first NUL | Removes trailing NUL bytes and decodes using the default Java charset |
 

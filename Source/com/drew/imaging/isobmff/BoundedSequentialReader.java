@@ -95,14 +95,12 @@ final class BoundedSequentialReader extends SequentialReader
 
     /**
      * The rest of the in-memory payload once read, from where reading has got to, with the
-     * positions of the underlying reader, or {@code null}. For iterating the boxes inside it.
+     * positions of the underlying reader, or {@code null}. Shares the payload cursor.
      */
     @Nullable
-    SequentialReader inputView() throws IOException
+    SequentialReader inputView()
     {
-        if (_buffer == null)
-            return null;
-        return new OffsetByteArrayReader(_bufferArray, (int) (position() - _bufferStart), _bufferStart);
+        return _buffer == null ? null : new OffsetSequentialReader(_buffer, _start);
     }
 
     private SequentialReader source() throws IOException
@@ -111,7 +109,9 @@ final class BoundedSequentialReader extends SequentialReader
             _decided = true;
             long remaining = remaining();
             if (_end != -1 && remaining > 0 && remaining <= SMALL_PAYLOAD
-                && !(_reader instanceof SequentialByteArrayReader)) {
+                && !(_reader instanceof SequentialByteArrayReader)
+                && !(_reader instanceof BoundedSequentialReader)
+                && !(_reader instanceof OffsetSequentialReader)) {
                 _bufferStart = _reader.getPosition();
                 byte[] bytes = new byte[(int) remaining];
                 int read = _reader.getBytesUpTo(bytes, 0, bytes.length);
@@ -132,11 +132,13 @@ final class BoundedSequentialReader extends SequentialReader
     @NotNull
     private EOFException truncated(@NotNull EOFException e)
     {
-        return _end == -1 ? new TruncatedInputException(String.valueOf(e.getMessage())) : IsoBoxIterator.truncated(_box);
+        return _end == -1 || _box.payloadSize == -1 ? e : IsoBoxIterator.truncated(_box);
     }
 
     private void require(long count) throws IOException
     {
+        if (count < 0)
+            throw new IOException("Read count must be zero or greater: " + count);
         if (count > remaining())
             throw new EOFException("Read of " + count + " bytes passes the end of the box payload");
     }
@@ -218,7 +220,15 @@ final class BoundedSequentialReader extends SequentialReader
     @Override
     public int getBytesUpTo(@NotNull byte[] buffer, int offset, int count) throws IOException
     {
-        return source().getBytesUpTo(buffer, offset, (int) Math.min(count, remaining()));
+        if (count < 0)
+            throw new IOException("Read count must be zero or greater: " + count);
+        int toRead = (int) Math.min(count, remaining());
+        if (toRead == 0)
+            return 0;
+        int read = source().getBytesUpTo(buffer, offset, toRead);
+        if (read < toRead && _end != -1 && _box.payloadSize != -1)
+            throw IsoBoxIterator.truncated(_box);
+        return read;
     }
 
     @Override
@@ -261,17 +271,26 @@ final class BoundedSequentialReader extends SequentialReader
     @NotNull
     public byte[] getNullTerminatedBytes(int maxLengthBytes, boolean moveToMaxLength) throws IOException
     {
+        return readNullTerminatedBytes(this, maxLengthBytes, moveToMaxLength);
+    }
+
+    @NotNull
+    static byte[] readNullTerminatedBytes(@NotNull SequentialReader reader, int maxLengthBytes, boolean moveToMaxLength)
+        throws IOException
+    {
+        if (maxLengthBytes < 0)
+            throw new IOException("Read count must be zero or greater: " + maxLengthBytes);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         int read = 0;
         while (read < maxLengthBytes) {
-            byte value = getByte();
+            byte value = reader.getByte();
             read++;
             if (value == 0)
                 break;
             bytes.write(value);
         }
         if (moveToMaxLength && read < maxLengthBytes)
-            skip(maxLengthBytes - read);
+            reader.skip(maxLengthBytes - read);
         return bytes.toByteArray();
     }
 

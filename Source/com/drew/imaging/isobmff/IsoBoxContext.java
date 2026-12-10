@@ -20,13 +20,13 @@
  */
 package com.drew.imaging.isobmff;
 
-import com.drew.lang.SequentialByteArrayReader;
 import com.drew.lang.SequentialReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.util.Arrays;
 
@@ -194,8 +194,17 @@ public final class IsoBoxContext
     @NotNull
     public SequentialReader slice(long length) throws IOException
     {
+        if (length < 0)
+            throw new IllegalArgumentException("length must be zero or greater: " + length);
         SequentialReader payload = payload();
         long start = payload.getPosition();
+        long payloadSize = _bytes != null ? _bytes.length : box().payloadSize;
+        if (payloadSize != -1) {
+            if (length > payloadSize - start)
+                throw new EOFException("Slice of " + length + " bytes passes the end of the box payload");
+        } else if (length > Long.MAX_VALUE - start) {
+            throw new EOFException("Slice of " + length + " bytes passes the end of the box payload");
+        }
         return new BoundedSequentialReader(payload, start, start + length, box());
     }
 
@@ -213,7 +222,7 @@ public final class IsoBoxContext
             if (depth > IsoBoxIterator.MAX_DEPTH)
                 throw new IOException("Maximum box nesting depth exceeded");
             long offset = box().payloadOffset;
-            return new IsoBoxIterator(new OffsetByteArrayReader(_bytes, (int) payload().getPosition(), offset), offset + _bytes.length, depth);
+            return new IsoBoxIterator(new OffsetSequentialReader(payload(), offset), offset + _bytes.length, depth);
         }
         throw new IllegalStateException("No payload outside readBox or enterContainer");
     }
@@ -248,7 +257,7 @@ public final class IsoBoxContext
     {
         _iterator = null;
         _bytes = bytes;
-        _payload = new SequentialByteArrayReader(bytes);
+        _payload = new OffsetByteArrayReader(bytes, 0, 0);
     }
 
     void release()

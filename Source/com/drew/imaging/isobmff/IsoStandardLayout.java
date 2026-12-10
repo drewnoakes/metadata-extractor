@@ -94,17 +94,17 @@ public class IsoStandardLayout implements IsoBoxLayout, IsoBoxReader
         String type = box.box().type;
         IsoBoxContext parent = box.parent();
         String parentType = parent == null || parent.parent() == null ? "" : parent.box().type;
-        SequentialReader payload = box.payload();
         if (parentType.equals("stsd")) {
             int fields = sampleEntryFields(type, handlerType(box));
             if (fields == -1)
                 return false;
-            payload.skip(fields);
+            box.payload().skip(fields);
         } else if (type.equals("stsd") || type.equals("dref")) {
-            payload.skip(8);
+            box.payload().skip(8);
         } else if (type.equals("meta") || type.equals("iref")) {
-            payload.skip(4);
+            box.payload().skip(4);
         } else if (type.equals("iinf")) {
+            SequentialReader payload = box.payload();
             int version = payload.getUInt8();
             payload.skip(version == 0 ? 5 : 7);
         }

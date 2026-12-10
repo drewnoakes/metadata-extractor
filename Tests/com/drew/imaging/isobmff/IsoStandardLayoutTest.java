@@ -28,6 +28,7 @@ import org.junit.Test;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -139,6 +140,103 @@ public class IsoStandardLayoutTest
         new IsoBoxReaders(layout, Arrays.asList(ftyp, stsd)).read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
         assertEquals(Collections.singletonList("moov/trak/mdia/hdlr"), layoutReads);
         assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testLayoutReaderRunsThroughWildcardPrefix() throws Exception
+    {
+        byte[] avcC = box("avcC", new byte[] {7});
+        byte[] avc1 = box("avc1", new byte[78], avcC);
+        byte[] stsd = box("stsd", new byte[4], int32(1), avc1);
+        byte[] file = box("moov", trak("vide", stsd));
+
+        final List<String> reads = new ArrayList<String>();
+        IsoBoxReader recorder = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                reads.add(box.path() + "=" + box.payloadBytes()[0]);
+            }
+        }, "moov/*/mdia/minf/stbl/stsd/*/avcC");
+
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(IsoStandardLayout.INSTANCE, Collections.singletonList(recorder))
+            .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+
+        assertEquals(Collections.singletonList("moov/trak/mdia/minf/stbl/stsd/avc1/avcC=7"), reads);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testLayoutReaderDoesNotForceBufferingOfLeafParent() throws Exception
+    {
+        byte[] file = box("moov", trak("vide", box("stsd", new byte[4], int32(0))));
+        final List<Long> mdiaSizes = new ArrayList<Long>();
+        IsoBoxReader mdiaLeaf = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box)
+            {
+                mdiaSizes.add(box.box().payloadSize);
+            }
+        }, "moov/trak/mdia");
+
+        List<String> errors = new ArrayList<String>();
+        // maxBufferedPayload = 0 ensures mdia would be skipped if hdlr were attached beneath it
+        new IsoBoxReaders(IsoStandardLayout.INSTANCE, Collections.singletonList(mdiaLeaf), 0)
+            .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+
+        assertEquals(1, mdiaSizes.size());
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testPlainContainerDoesNotEagerlyBufferPayload() throws Exception
+    {
+        byte[] file = box("moov", box("free", new byte[100]), box("mvhd", new byte[] {5}));
+        final List<Integer> bytesRead = new ArrayList<Integer>();
+        InputStream counting = new ByteArrayInputStream(file)
+        {
+            @Override
+            public synchronized int read()
+            {
+                int b = super.read();
+                if (b != -1)
+                    bytesRead.add(1);
+                return b;
+            }
+
+            @Override
+            public synchronized int read(byte[] b, int off, int len)
+            {
+                int n = super.read(b, off, len);
+                if (n > 0)
+                    bytesRead.add(n);
+                return n;
+            }
+        };
+        final List<Integer> seen = new ArrayList<Integer>();
+        IsoBoxReader mvhd = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                seen.add((int) box.payloadBytes()[0]);
+            }
+        }, "moov/mvhd");
+
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(IsoStandardLayout.INSTANCE, Collections.singletonList(mvhd))
+            .read(counting, IsoBoxContext.root(new Metadata(), collect(errors)));
+
+        assertEquals(Collections.singletonList(5), seen);
+        assertTrue(errors.toString(), errors.isEmpty());
+        int totalRead = 0;
+        for (int n : bytesRead)
+            totalRead += n;
+        // moov header (8) + free header (8) + 1 byte skip verification + mvhd header (8) + mvhd payload (1) = 26
+        assertTrue("Expected unregistered 'free' payload to be skipped, not buffered; read " + totalRead + " bytes", totalRead < 50);
     }
 
     private static byte[] trak(String handler, byte[] stsd)

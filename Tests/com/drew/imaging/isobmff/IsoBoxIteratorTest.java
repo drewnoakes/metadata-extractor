@@ -589,6 +589,116 @@ public class IsoBoxIteratorTest
         iterate(new byte[0]).payload();
     }
 
+    @Test
+    public void testSizeZeroPayloadPastEndThrowsPlainEof() throws Exception
+    {
+        IsoBoxIterator iterator = iterate(join(header(0, "mdat"), new byte[] {1, 2}));
+        assertNotNull(iterator.next());
+        SequentialReader payload = iterator.payload();
+        assertArrayEquals(new byte[] {1, 2}, payload.getBytes(2));
+        try {
+            payload.getByte();
+            fail("Expected EOFException");
+        } catch (EOFException e) {
+            assertFalse("Size-0 payload EOF should not be TruncatedInputException", e instanceof TruncatedInputException);
+        }
+    }
+
+    @Test
+    public void testNegativeReadCountThrowsIOException() throws Exception
+    {
+        byte[] bytes = box("test", new byte[] {1, 2, 3, 4});
+        IsoBoxIterator direct = iterate(bytes);
+        assertNotNull(direct.next());
+        try {
+            direct.directPayload().getBytes(-1);
+            fail("Expected IOException");
+        } catch (IOException expected) {
+            // expected
+        }
+
+        IsoBoxIterator streamed = iterate(box("test", new byte[BoundedSequentialReader.SMALL_PAYLOAD + 1]));
+        assertNotNull(streamed.next());
+        try {
+            streamed.payload().getBytes(-1);
+            fail("Expected IOException");
+        } catch (IOException expected) {
+            // expected
+        }
+    }
+
+    @Test
+    public void testNullTerminatedReadOnDirectPayloadDoesNotAllocateMaxLength() throws Exception
+    {
+        IsoBoxIterator iterator = iterate(box("test", new byte[] {'h', 'i', 0, 'x'}));
+        assertNotNull(iterator.next());
+        SequentialReader payload = iterator.directPayload();
+        assertArrayEquals(new byte[] {'h', 'i'}, payload.getNullTerminatedBytes(Integer.MAX_VALUE, false));
+        assertEquals('x', payload.getByte());
+    }
+
+    @Test
+    public void testChildrenAdvanceParentPayloadCursor() throws Exception
+    {
+        byte[] child1 = box("one ", new byte[] {1});
+        byte[] child2 = box("two ", new byte[] {2});
+        IsoBoxIterator iterator = iterate(box("moov", join(child1, child2)));
+        assertNotNull(iterator.next());
+        SequentialReader payload = iterator.payload();
+        // Force buffering of the small payload before descending
+        assertEquals(0, payload.getPosition());
+        IsoBoxIterator children = iterator.children();
+        IsoBox first = children.next();
+        assertNotNull(first);
+        assertEquals("one ", first.type);
+        assertArrayEquals(new byte[] {1}, children.payloadBytes());
+        assertEquals(child1.length, payload.getPosition());
+        // Next bytes read from payload must be child2, not child1 replayed
+        assertEquals(child2.length, payload.getUInt32());
+    }
+
+    @Test
+    public void testUnboundedIteratorPropagatesEnclosingTruncation() throws Exception
+    {
+        // Enclosing box declares 16 bytes of payload, but input ends immediately after header
+        IsoBoxIterator outer = iterate(header(24, "moov"));
+        assertNotNull(outer.next());
+        IsoBoxIterator inner = new IsoBoxIterator(outer.payload(), -1);
+        try {
+            inner.next();
+            fail("Expected TruncatedInputException");
+        } catch (TruncatedInputException expected) {
+            // expected
+        }
+    }
+
+    @Test
+    public void testQuickTimeZeroTerminatorAtEndOfUnboundedInput() throws Exception
+    {
+        // Size-0 udta extending to EOF, ending with a 4-byte zero terminator
+        byte[] bytes = join(header(0, "udta"), box("name", new byte[] {1}), new byte[4]);
+        IsoBoxIterator outer = iterate(bytes);
+        IsoBox udta = outer.next();
+        assertNotNull(udta);
+        assertEquals(-1, udta.payloadSize);
+        IsoBoxIterator children = outer.children();
+        IsoBox name = children.next();
+        assertNotNull(name);
+        assertEquals("name", name.type);
+        assertArrayEquals(new byte[] {1}, children.payloadBytes());
+        assertNull(children.next());
+
+        // A size-0 box with a 4-byte type at the end of unbounded input is still a box, not a terminator
+        byte[] sizeZeroChild = join(header(0, "udta"), header(0, "mdat"), new byte[] {7});
+        IsoBoxIterator outer2 = iterate(sizeZeroChild);
+        assertNotNull(outer2.next());
+        IsoBoxIterator children2 = outer2.children();
+        IsoBox mdat = children2.next();
+        assertNotNull(mdat);
+        assertEquals("mdat", mdat.type);
+        assertArrayEquals(new byte[] {7}, children2.payloadBytes());
+    }
+
     private static IsoBoxIterator iterate(byte[] bytes)
     {
         return new IsoBoxIterator(new ByteArrayInputStream(bytes));

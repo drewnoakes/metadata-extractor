@@ -82,6 +82,7 @@ public final class IsoBoxReaders
 
     /** The default of {@code maxBufferedPayload}: 64 MiB. */
     public static final long DEFAULT_MAX_BUFFERED_PAYLOAD = 64L * 1024 * 1024;
+    private static final int UUID_TYPE_CODE = Node.typeCode("uuid");
 
     @NotNull
     private final IsoBoxLayout _layout;
@@ -102,6 +103,8 @@ public final class IsoBoxReaders
      */
     public IsoBoxReaders(@NotNull IsoBoxLayout layout, @NotNull Iterable<? extends IsoBoxReader> readers, long maxBufferedPayload)
     {
+        if (maxBufferedPayload < 0)
+            throw new IllegalArgumentException("maxBufferedPayload must be zero or greater: " + maxBufferedPayload);
         _layout = layout;
         _maxBufferedPayload = maxBufferedPayload;
         for (IsoBoxReader reader : readers)
@@ -201,12 +204,24 @@ public final class IsoBoxReaders
                     walk(children, context, path);
                 return;
             }
-            if (box.payloadSize == -1 || box.payloadSize > _maxBufferedPayload) {
+            byte[] bytes;
+            if (box.payloadSize == -1) {
+                long limit = Math.min(_maxBufferedPayload, Integer.MAX_VALUE);
+                try {
+                    bytes = IsoBoxIterator.readToEnd(boxes.payload(), limit,
+                        "Box '" + box.type + "' payload exceeds the " + _maxBufferedPayload
+                            + " byte limit for several readers; skipped");
+                } catch (IsoBoxIterator.PayloadLimitExceededException e) {
+                    context.addError(e.getMessage());
+                    return;
+                }
+            } else if (box.payloadSize > _maxBufferedPayload) {
                 context.addError("Box '" + box.type + "' payload (" + box.payloadSize
                     + " bytes) is too large to read for several readers; skipped");
                 return;
+            } else {
+                bytes = boxes.payloadBytes();
             }
-            byte[] bytes = boxes.payloadBytes();
             for (IsoBoxReader reader : readers) {
                 context.buffer(bytes);
                 try {
@@ -262,15 +277,36 @@ public final class IsoBoxReaders
         _order.add(0, layout);
         for (String path : layout.getBoxPaths()) {
             String[] segments = path.split("/");
-            Node node = _root;
-            for (int i = 0; i < segments.length - 1 && node != null; i++)
-                node = node.existing(segments[i]);
-            if (node == null)
-                continue;
-            Node last = node.child(segments[segments.length - 1]);
-            if (!last.readers.contains(layout))
-                last.readers.add(0, layout);
+            List<Node> parents = Collections.singletonList(_root);
+            for (int i = 0; i < segments.length - 1 && !parents.isEmpty(); i++)
+                parents = matchingExisting(parents, segments[i]);
+            String leaf = segments[segments.length - 1];
+            for (Node parent : parents) {
+                if (!parent.hasChildren())
+                    continue;
+                Node last = parent.child(leaf);
+                if (!last.readers.contains(layout))
+                    last.readers.add(0, layout);
+            }
         }
+    }
+
+    private static List<Node> matchingExisting(List<Node> nodes, String segment)
+    {
+        List<Node> next = new ArrayList<Node>();
+        for (Node node : nodes) {
+            Node exact = node.existing(segment);
+            if (exact != null && !next.contains(exact))
+                next.add(exact);
+            if (segment.startsWith("uuid:")) {
+                Node uuid = node.find(UUID_TYPE_CODE);
+                if (uuid != null && !next.contains(uuid))
+                    next.add(uuid);
+            }
+            if (!segment.equals("*") && node.wildcard != null && !next.contains(node.wildcard))
+                next.add(node.wildcard);
+        }
+        return next;
     }
 
     /** The readers of the boxes at {@code nodes}, in {@link #_order}. */

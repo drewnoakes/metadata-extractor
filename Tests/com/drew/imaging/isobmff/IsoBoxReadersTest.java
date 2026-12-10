@@ -20,6 +20,7 @@
  */
 package com.drew.imaging.isobmff;
 
+import com.drew.lang.SequentialReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.Metadata;
@@ -424,6 +425,115 @@ public class IsoBoxReadersTest
     public void testInvalidPathsAreRejected()
     {
         new IsoBoxReaders(PLAIN, Collections.singletonList(recorder("r", new ArrayList<String>(), "moov/toolong")));
+    }
+
+    @Test
+    public void testNullTerminatedReadOnSharedPayloadDoesNotAllocateMaxLength() throws Exception
+    {
+        final List<String> strings = new ArrayList<String>();
+        IsoBoxReaders.Callback reader = new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                strings.add(new String(box.payload().getNullTerminatedBytes(Integer.MAX_VALUE, false), "ISO-8859-1"));
+            }
+        };
+        byte[] file = box("test", new byte[] {'o', 'k', 0});
+        List<String> errors = new ArrayList<String>();
+        read(new IsoBoxReaders(PLAIN, Arrays.asList(IsoBoxReaders.on(reader, "test"), IsoBoxReaders.on(reader, "test"))), file, errors);
+        assertEquals(Arrays.asList("ok", "ok"), strings);
+        assertEquals(Collections.emptyList(), errors);
+    }
+
+    @Test
+    public void testSharedPayloadChildrenAdvanceParentCursor() throws Exception
+    {
+        final List<Long> positions = new ArrayList<Long>();
+        final byte[] child1 = box("one ", new byte[] {1});
+        final byte[] child2 = box("two ", new byte[] {2});
+        IsoBoxReaders.Callback reader = new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                IsoBoxIterator children = box.children();
+                assertNotNull(children.next());
+                children.payloadBytes();
+                positions.add(box.payload().getPosition());
+            }
+        };
+        byte[] file = box("ilst", join(child1, child2));
+        List<String> errors = new ArrayList<String>();
+        read(new IsoBoxReaders(PLAIN, Arrays.asList(IsoBoxReaders.on(reader, "ilst"), IsoBoxReaders.on(reader, "ilst"))), file, errors);
+        assertEquals(Arrays.asList((long) child1.length, (long) child1.length), positions);
+        assertEquals(Collections.emptyList(), errors);
+    }
+
+    @Test
+    public void testSmallSliceOfStreamedPayloadDoesNotAdvanceParentAhead() throws Exception
+    {
+        byte[] payload = new byte[BoundedSequentialReader.SMALL_PAYLOAD + 10];
+        payload[0] = 11;
+        payload[1] = 22;
+        final List<Integer> read = new ArrayList<Integer>();
+        IsoBoxReader reader = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                SequentialReader slice = box.slice(8);
+                read.add((int) slice.getByte());
+                read.add((int) box.payload().getPosition());
+                read.add((int) box.payload().getByte());
+            }
+        }, "big ");
+        List<String> errors = new ArrayList<String>();
+        read(new IsoBoxReaders(PLAIN, Collections.singletonList(reader)), box("big ", payload), errors);
+        assertEquals(Arrays.asList(11, 1, 22), read);
+        assertEquals(Collections.emptyList(), errors);
+    }
+
+    @Test
+    public void testOversizedSliceThrowsPlainEofAndKeepsFollowingBoxes() throws Exception
+    {
+        final List<String> seen = new ArrayList<String>();
+        IsoBoxReader badSlice = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                box.slice(3);
+            }
+        }, "tiny");
+        IsoBoxReader after = recorder(null, seen, "mdat");
+        byte[] file = join(box("tiny", new byte[] {1, 2}), box("mdat", new byte[] {9}));
+        List<String> errors = new ArrayList<String>();
+        read(new IsoBoxReaders(PLAIN, Arrays.asList(badSlice, after)), file, errors);
+        assertEquals(Collections.singletonList("mdat=9"), seen);
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).endsWith("(EOFException)"));
+    }
+
+    @Test
+    public void testSharedEofTerminatedPayloadWithinAndBeyondLimit() throws Exception
+    {
+        byte[] file = join(header(0, "data"), new byte[] {4, 5, 6});
+        List<String> withinReads = new ArrayList<String>();
+        List<String> withinErrors = new ArrayList<String>();
+        read(new IsoBoxReaders(PLAIN, Arrays.asList(
+            recorder("a", withinReads, "data"),
+            recorder("b", withinReads, "data")), 3), file, withinErrors);
+        assertEquals(Arrays.asList("a:data=4", "b:data=4"), withinReads);
+        assertEquals(Collections.emptyList(), withinErrors);
+
+        List<String> overReads = new ArrayList<String>();
+        List<String> overErrors = new ArrayList<String>();
+        read(new IsoBoxReaders(PLAIN, Arrays.asList(
+            recorder("a", overReads, "data"),
+            recorder("b", overReads, "data")), 2), file, overErrors);
+        assertEquals(Collections.emptyList(), overReads);
+        assertEquals(1, overErrors.size());
     }
 
     private static Run run(IsoBoxLayout layout, byte[] file, String... paths) throws IOException

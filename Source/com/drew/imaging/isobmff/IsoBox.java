@@ -71,16 +71,17 @@ public final class IsoBox
 
     IsoBox(SequentialReader reader, long containerEnd) throws IOException
     {
-        this.offset = reader.getPosition();
-        requireBytes(reader, containerEnd, 8);
+        this(reader, containerEnd, reader.getPosition(), readHeader(reader, containerEnd));
+    }
+
+    IsoBox(SequentialReader reader, long containerEnd, long offset, byte[] header) throws IOException
+    {
+        this.offset = offset;
         int headerSize = 8; // minimum: 4 (size field) + 4 (type field)
 
-        byte first = reader.getByte();
-        byte[] header = new byte[7];
-        reader.getBytes(header, 0, 7);
-        long rawSize = (((first & 0xFFL) << 24) | ((header[0] & 0xFF) << 16) | ((header[1] & 0xFF) << 8) | (header[2] & 0xFF));
-        this.typeCode = ((header[3] & 0xFF) << 24) | ((header[4] & 0xFF) << 16) | ((header[5] & 0xFF) << 8) | (header[6] & 0xFF);
-        this.type = new String(header, 3, 4, Charsets.ISO_8859_1);
+        long rawSize = (((header[0] & 0xFFL) << 24) | ((header[1] & 0xFF) << 16) | ((header[2] & 0xFF) << 8) | (header[3] & 0xFF));
+        this.typeCode = ((header[4] & 0xFF) << 24) | ((header[5] & 0xFF) << 16) | ((header[6] & 0xFF) << 8) | (header[7] & 0xFF);
+        this.type = new String(header, 4, 4, Charsets.ISO_8859_1);
 
         long resolvedSize;
         if (rawSize == 1) {
@@ -109,6 +110,15 @@ public final class IsoBox
 
         this.payloadSize = (resolvedSize == -1) ? -1 : resolvedSize - headerSize;
         this.payloadOffset = offset + headerSize;
+    }
+
+    private static byte[] readHeader(SequentialReader reader, long containerEnd) throws IOException
+    {
+        requireBytes(reader, containerEnd, 8);
+        byte[] header = new byte[8];
+        header[0] = reader.getByte();
+        reader.getBytes(header, 1, 7);
+        return header;
     }
 
     private static void requireBytes(SequentialReader reader, long containerEnd, int count) throws IOException

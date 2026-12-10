@@ -23,6 +23,8 @@ package com.drew.imaging.isobmff;
 import com.drew.lang.SequentialByteArrayReader;
 import com.drew.lang.annotations.NotNull;
 
+import java.io.IOException;
+
 /** Reads an in-memory payload while reporting the positions it has in the input. */
 final class OffsetByteArrayReader extends SequentialByteArrayReader
 {
@@ -38,5 +40,37 @@ final class OffsetByteArrayReader extends SequentialByteArrayReader
     public long getPosition()
     {
         return _base + super.getPosition();
+    }
+
+    @Override
+    @NotNull
+    public byte[] getBytes(int count) throws IOException
+    {
+        if (count < 0)
+            throw new IOException("Read count must be zero or greater: " + count);
+        return super.getBytes(count);
+    }
+
+    @Override
+    public void getBytes(@NotNull byte[] buffer, int offset, int count) throws IOException
+    {
+        if (count < 0)
+            throw new IOException("Read count must be zero or greater: " + count);
+        super.getBytes(buffer, offset, count);
+    }
+
+    @Override
+    public int getBytesUpTo(@NotNull byte[] buffer, int offset, int count) throws IOException
+    {
+        if (count < 0)
+            throw new IOException("Read count must be zero or greater: " + count);
+        return super.getBytesUpTo(buffer, offset, count);
+    }
+
+    @Override
+    @NotNull
+    public byte[] getNullTerminatedBytes(int maxLengthBytes, boolean moveToMaxLength) throws IOException
+    {
+        return BoundedSequentialReader.readNullTerminatedBytes(this, maxLengthBytes, moveToMaxLength);
     }
 }
