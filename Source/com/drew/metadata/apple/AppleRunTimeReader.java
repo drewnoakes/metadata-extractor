@@ -57,32 +57,44 @@ public class AppleRunTimeReader
             HashMap<String, Object> values = new HashMap<String, Object>(entrySet.size());
 
             for (Map.Entry<Byte, Byte> entry : entrySet) {
-                String key = (String)results.getObjects().get(entry.getKey());
+                Object key = results.getObjects().get(entry.getKey());
+                if (!(key instanceof String))
+                    throw new IOException("Invalid bplist dictionary key");
                 Object value = results.getObjects().get(entry.getValue());
 
-                values.put(key, value);
+                values.put((String)key, value);
             }
 
             // https://developer.apple.com/documentation/coremedia/cmtime-u58
 
-            Object flagsObject = values.get("flags");
-            if (flagsObject instanceof Byte) {
-                byte flags = (Byte) flagsObject;
-                if ((flags & 0x1) == 0x1) {
-                    directory.setInt(AppleRunTimeMakernoteDirectory.CMTimeFlags, flags);
-                    directory.setInt(AppleRunTimeMakernoteDirectory.CMTimeEpoch, (Byte) values.get("epoch"));
-                    directory.setLong(AppleRunTimeMakernoteDirectory.CMTimeScale, (Long) values.get("timescale"));
-                    directory.setLong(AppleRunTimeMakernoteDirectory.CMTimeValue, (Long) values.get("value"));
-                }
-            } else if (flagsObject instanceof String) {
-                byte flags = Byte.parseByte((String) flagsObject);
-                if ((flags & 0x1) == 0x1) {
-                    directory.setInt(AppleRunTimeMakernoteDirectory.CMTimeFlags, flags);
-                    directory.setInt(AppleRunTimeMakernoteDirectory.CMTimeEpoch, Byte.parseByte((String) values.get("epoch")));
-                    directory.setLong(AppleRunTimeMakernoteDirectory.CMTimeScale, Long.parseLong((String) values.get("timescale")));
-                    directory.setLong(AppleRunTimeMakernoteDirectory.CMTimeValue, Long.parseLong((String) values.get("value")));
-                }
+            if (values.get("flags") == null)
+                return;
+
+            long flags = getLong(values, "flags");
+            if ((flags & 0x1) == 0x1) {
+                long epoch = getLong(values, "epoch");
+                long timescale = getLong(values, "timescale");
+                long value = getLong(values, "value");
+
+                directory.setInt(AppleRunTimeMakernoteDirectory.CMTimeFlags, (int)flags);
+                directory.setInt(AppleRunTimeMakernoteDirectory.CMTimeEpoch, (int)epoch);
+                directory.setLong(AppleRunTimeMakernoteDirectory.CMTimeScale, timescale);
+                directory.setLong(AppleRunTimeMakernoteDirectory.CMTimeValue, value);
             }
         }
+    }
+
+    private static long getLong(@NotNull final Map<String, Object> values, @NotNull final String key) throws IOException
+    {
+        Object value = values.get(key);
+        if (value instanceof Number)
+            return ((Number)value).longValue();
+        if (value instanceof String) {
+            try {
+                return Long.parseLong((String)value);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        throw new IOException("Missing or invalid CMTime " + key);
     }
 }
