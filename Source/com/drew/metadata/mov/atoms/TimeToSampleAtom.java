@@ -34,6 +34,9 @@ import java.util.ArrayList;
  */
 public class TimeToSampleAtom extends FullAtom
 {
+    /** Bounds the initial capacity, as the declared entry count is not validated against the payload. */
+    private static final int MAX_INITIAL_CAPACITY = 4096;
+
     private final ArrayList<Entry> entries;
 
     public TimeToSampleAtom(SequentialReader reader, Atom atom) throws IOException
@@ -42,8 +45,7 @@ public class TimeToSampleAtom extends FullAtom
 
         long numberOfEntries = reader.getUInt32();
         if (numberOfEntries < Integer.MAX_VALUE) {
-            // Not presized: the declared count is not checked against the payload
-            entries = new ArrayList<Entry>();
+            entries = new ArrayList<Entry>((int)Math.min(numberOfEntries, MAX_INITIAL_CAPACITY));
             for (int i = 0; i < numberOfEntries; i++) {
                 entries.add(new Entry(reader));
             }

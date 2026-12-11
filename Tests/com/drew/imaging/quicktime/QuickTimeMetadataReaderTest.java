@@ -126,7 +126,7 @@ public class QuickTimeMetadataReaderTest
     }
 
     @Test
-    public void testSampleTableEntryCountIsNotUsedAsCapacity() throws Exception
+    public void testSampleTableEntryCountDoesNotPresizeBeyondCap() throws Exception
     {
         // Each atom declares 0x7FFFFFFE entries but holds none
         for (String type : new String[]{"stts", "stsd"}) {
