@@ -117,7 +117,7 @@ public class ItemLocationBox extends FullBox
             case (8):
                 return reader.getInt64();
             default:
-                return null;
+                throw new IOException("Unsupported iloc field size of " + variable + " bytes");
         }
     }
 
