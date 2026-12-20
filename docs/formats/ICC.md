@@ -24,10 +24,28 @@ exceeding 16 MiB, produce an ICC directory error and the profile is not read.
 These are library resource policies, not maximum sizes prescribed by the ICC
 specification. A profile's limits do not establish a whole-file memory bound.
 
+## Tag descriptor range checks
+
+Descriptors decode tag payloads lazily, when a description is requested, so a
+payload that satisfied the tag-table checks can still declare string ranges
+outside itself. In Java the `text`, `desc` and `mluc` branches check the range
+against the payload before decoding and raise a buffer bounds error, which the
+surrounding handler turns into a null description. A `text` payload shorter
+than nine bytes, a `desc` string length below one, and an `mluc` record whose
+offset and length leave the payload are all rejected this way.
+
+.NET `IccDescriptor.GetTagDataString` has no equivalent check in those three
+branches, so the same payloads raise `ArgumentOutOfRangeException` past its
+`catch (IOException)`. That is a confirmed gap, not an intentional difference.
+For an out-of-range `desc` length .NET returns null where Java raises the
+bounds error internally; both produce a null description.
+
 ## Implementation mapping and parity status
 
-- Java: `Source/com/drew/metadata/icc/IccReader.java`.
-- .NET: `MetadataExtractor/Formats/Icc/IccReader.cs`.
+- Java: `Source/com/drew/metadata/icc/IccReader.java`,
+  `Source/com/drew/metadata/icc/IccDescriptor.java`.
+- .NET: `MetadataExtractor/Formats/Icc/IccReader.cs`,
+  `MetadataExtractor/Formats/Icc/IccDescriptor.cs`.
 
 The former source-confirmed resource-policy gap was addressed by the merged Java
 [parser-hardening work](https://github.com/drewnoakes/metadata-extractor/pull/758).
