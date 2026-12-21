@@ -154,4 +154,28 @@ public class ExifSubIFDDescriptorTest
         ExifSubIFDDescriptor descriptor = new ExifSubIFDDescriptor(directory);
         assertEquals("I am a comment. Yey.", descriptor.getDescription(TAG_USER_COMMENT));
     }
+
+    @Test
+    public void testCfaPatternDescription_UndefinedColourCode() throws Exception
+    {
+        ExifSubIFDDirectory directory = new ExifSubIFDDirectory();
+        directory.setByteArray(TAG_CFA_PATTERN, new byte[] { 0, 1, 0, 1, (byte)0x80 });
+        assertEquals("[Unknown,]", directory.getDescription(TAG_CFA_PATTERN));
+    }
+
+    @Test
+    public void testCfaPatternDescription_UndefinedColourCodeInShortValue() throws Exception
+    {
+        ExifSubIFDDirectory directory = new ExifSubIFDDirectory();
+        directory.setByteArray(TAG_CFA_PATTERN, new byte[] { 1, 1, (byte)0x80 });
+        assertEquals("[Unknown,]", directory.getDescription(TAG_CFA_PATTERN));
+    }
+
+    @Test
+    public void testCfaPatternDescription() throws Exception
+    {
+        ExifSubIFDDirectory directory = new ExifSubIFDDirectory();
+        directory.setByteArray(TAG_CFA_PATTERN, new byte[] { 0, 2, 0, 2, 0, 1, 1, 2 });
+        assertEquals("[Red,Green][Green,Blue]", directory.getDescription(TAG_CFA_PATTERN));
+    }
 }
