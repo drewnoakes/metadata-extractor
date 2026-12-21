@@ -22,7 +22,11 @@ package com.drew.metadata.mp4;
 
 /**
  * @author Payton Garland
+ *
+ * @deprecated the MP4 reader no longer uses these constants; it registers its readers by box
+ * path. To be removed in a future major version.
  */
+@Deprecated
 public class Mp4ContainerTypes
 {
     public static final String BOX_MOVIE                            = "moov";

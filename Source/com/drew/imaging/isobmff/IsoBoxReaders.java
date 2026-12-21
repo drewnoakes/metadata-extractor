@@ -87,9 +87,9 @@ public final class IsoBoxReaders
     @NotNull
     private final IsoBoxLayout _layout;
     private final long _maxBufferedPayload;
-    private final Node _root = new Node();
+    private final Node _root;
     /** Every reader, in the order the readers of one box run: the layout's first, then as passed. */
-    private final List<IsoBoxReader> _order = new ArrayList<IsoBoxReader>();
+    private final List<IsoBoxReader> _order;
 
     /** A walk with {@link #DEFAULT_MAX_BUFFERED_PAYLOAD}. */
     public IsoBoxReaders(@NotNull IsoBoxLayout layout, @NotNull Iterable<? extends IsoBoxReader> readers)
@@ -103,14 +103,40 @@ public final class IsoBoxReaders
      */
     public IsoBoxReaders(@NotNull IsoBoxLayout layout, @NotNull Iterable<? extends IsoBoxReader> readers, long maxBufferedPayload)
     {
-        if (maxBufferedPayload < 0)
-            throw new IllegalArgumentException("maxBufferedPayload must be zero or greater: " + maxBufferedPayload);
         _layout = layout;
-        _maxBufferedPayload = maxBufferedPayload;
+        _maxBufferedPayload = checkMaxBufferedPayload(maxBufferedPayload);
+        _root = new Node();
+        _order = new ArrayList<IsoBoxReader>();
         for (IsoBoxReader reader : readers)
             register(reader);
         if (layout instanceof IsoBoxReader)
             registerLayout((IsoBoxReader) layout);
+    }
+
+    private IsoBoxReaders(@NotNull IsoBoxReaders compiled, long maxBufferedPayload)
+    {
+        _layout = compiled._layout;
+        _maxBufferedPayload = checkMaxBufferedPayload(maxBufferedPayload);
+        _root = compiled._root;
+        _order = compiled._order;
+    }
+
+    private static long checkMaxBufferedPayload(long maxBufferedPayload)
+    {
+        if (maxBufferedPayload < 0)
+            throw new IllegalArgumentException("maxBufferedPayload must be zero or greater: " + maxBufferedPayload);
+        return maxBufferedPayload;
+    }
+
+    /**
+     * This walk with another limit: the same layout and readers, and {@code maxBufferedPayload}
+     * as the largest payload read into memory for several readers of one box. This walk is
+     * not changed.
+     */
+    @NotNull
+    public IsoBoxReaders withMaxBufferedPayload(long maxBufferedPayload)
+    {
+        return new IsoBoxReaders(this, maxBufferedPayload);
     }
 
     private void register(IsoBoxReader reader)
