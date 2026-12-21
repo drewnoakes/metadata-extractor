@@ -103,6 +103,12 @@ final class BoundedSequentialReader extends SequentialReader
         return _buffer == null ? null : new OffsetSequentialReader(_buffer, _start);
     }
 
+    /** Reads from the input as asked, never the payload in one piece: for a reader that skips most of it. */
+    void streamed()
+    {
+        _decided = true;
+    }
+
     private SequentialReader source() throws IOException
     {
         if (!_decided) {
