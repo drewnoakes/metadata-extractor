@@ -26,6 +26,7 @@ import com.drew.lang.annotations.NotNull;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 
 /**
  *
@@ -64,18 +65,29 @@ public class StreamReader extends SequentialReader
         return (byte)value;
     }
 
+    /** The first allocation of {@link #getBytes(int)}; the array then doubles as data arrives. */
+    private static final int INITIAL_CHUNK = 64 * 1024;
+
+    /**
+     * Reads {@code count} bytes. The array grows as data arrives, so a count taken from the
+     * input that is larger than the input fails at its end instead of being allocated up front.
+     */
     @NotNull
     @Override
     public byte[] getBytes(int count) throws IOException
     {
-        try {
-            byte[] bytes = new byte[count];
-            getBytes(bytes, 0, count);
-            return bytes;
-        } catch (OutOfMemoryError e) {
-            throw new EOFException("End of data reached.");
+        byte[] bytes = new byte[Math.min(count, INITIAL_CHUNK)];
+        int totalBytesRead = 0;
+        while (totalBytesRead != count) {
+            if (totalBytesRead == bytes.length)
+                bytes = Arrays.copyOf(bytes, (int)Math.min(count, 2L * bytes.length));
+            final int bytesRead = _stream.read(bytes, totalBytesRead, bytes.length - totalBytesRead);
+            if (bytesRead == -1)
+                throw new EOFException("End of data reached.");
+            totalBytesRead += bytesRead;
         }
-
+        _pos += totalBytesRead;
+        return bytes;
     }
 
     @Override

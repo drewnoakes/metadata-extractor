@@ -230,7 +230,8 @@ public class IptcReader implements JpegSegmentMetadataReader
         try {
             if (charSetName != null)
                 charset = Charset.forName(charSetName);
-        } catch (Throwable ignored) {
+        } catch (IllegalArgumentException ignored) {
+            // an unknown or malformed charset name; read as bytes below
         }
 
         StringValue string;
