@@ -24,7 +24,12 @@ package com.drew.metadata.heif;
  * @author Arthur Normand
  *
  * Describes the types of items that can be found in the "mdat" HEIF container.
+ *
+ * @deprecated the HEIF reader no longer uses these constants; its item readers in
+ * {@link com.drew.imaging.heif.HeifMetadataReader} accept items by type. To be removed in a future
+ * major version.
  */
+@Deprecated
 public class HeifItemTypes
 {
     public static final String ITEM_EXIF                        = "Exif";

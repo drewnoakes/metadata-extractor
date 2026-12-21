@@ -24,7 +24,11 @@ import java.util.ArrayList;
 
 /**
  * @author Payton Garland
+ *
+ * @deprecated the HEIF reader no longer uses these constants; it registers its readers by box
+ * path. To be removed in a future major version.
  */
+@Deprecated
 public class HeifContainerTypes
 {
     public static final String BOX_METADATA                         = "meta";
