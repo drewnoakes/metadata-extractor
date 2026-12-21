@@ -297,6 +297,32 @@ public class HeifMetadataReaderTest
         assertEquals(Arrays.asList("ok", "x"), strings);
     }
 
+    @Test
+    public void testItemLocationExtentsWithoutFieldsAreNotRepeated() throws Exception
+    {
+        byte[] hdlr = box("hdlr", concat(new byte[8], ascii("pict"), new byte[13]));
+        byte[] infe = box("infe", concat(new byte[] {2, 0, 0, 0, 0, 1, 0, 0}, ascii("mime"), new byte[1], ascii("application/rdf+xml"), new byte[1]));
+        byte[] iinf = box("iinf", concat(new byte[] {0, 0, 0, 0, 0, 1}, infe));
+        int items = 2000;
+        // iloc version 0: no offset, length, base offset or index fields, each item with 65535 extents
+        byte[] iloc = new byte[8 + items * 6];
+        iloc[6] = (byte) (items >> 8);
+        iloc[7] = (byte) items;
+        for (int i = 0; i < items; i++) {
+            int item = 8 + i * 6;
+            iloc[item] = (byte) ((i + 1) >> 8);
+            iloc[item + 1] = (byte) (i + 1);
+            iloc[item + 4] = (byte) 0xFF;
+            iloc[item + 5] = (byte) 0xFF;
+        }
+        byte[] meta = box("meta", concat(new byte[4], hdlr, iinf, box("iloc", iloc)));
+        byte[] ftyp = box("ftyp", concat(ascii("heic"), new byte[4], ascii("mif1")));
+
+        Metadata metadata = HeifMetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp, meta)));
+
+        assertNotNull(metadata.getFirstDirectoryOfType(HeifDirectory.class));
+    }
+
     private static byte[] xmp()
     {
         return ("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"

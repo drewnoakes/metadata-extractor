@@ -193,6 +193,8 @@ public final class IsoItems
             reader.skip(2);
             long baseOffset = number(reader, baseOffsetSize);
             int extents = reader.getUInt16();
+            if (indexSize + offsetSize + lengthSize == 0)
+                extents = Math.min(extents, 1);
             for (int e = 0; e < extents; e++) {
                 number(reader, indexSize);
                 long offset = number(reader, offsetSize);
