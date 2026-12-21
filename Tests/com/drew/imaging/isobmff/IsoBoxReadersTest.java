@@ -536,6 +536,38 @@ public class IsoBoxReadersTest
         assertEquals(1, overErrors.size());
     }
 
+    @Test
+    public void testWithMaxBufferedPayloadChangesTheLimitOfTheCopyOnly() throws Exception
+    {
+        byte[] file = box("data", new byte[] {4, 5, 6});
+        List<String> reads = new ArrayList<String>();
+        IsoBoxReaders compiled = new IsoBoxReaders(PLAIN, Arrays.asList(
+            recorder("a", reads, "data"),
+            recorder("b", reads, "data")));
+        IsoBoxReaders limited = compiled.withMaxBufferedPayload(2);
+
+        List<String> limitedErrors = new ArrayList<String>();
+        read(limited, file, limitedErrors);
+        assertEquals(Collections.emptyList(), reads);
+        assertEquals(1, limitedErrors.size());
+
+        List<String> errors = new ArrayList<String>();
+        read(compiled, file, errors);
+        assertEquals(Arrays.asList("a:data=4", "b:data=4"), reads);
+        assertEquals(Collections.emptyList(), errors);
+
+        reads.clear();
+        read(limited.withMaxBufferedPayload(3), file, errors);
+        assertEquals(Arrays.asList("a:data=4", "b:data=4"), reads);
+        assertEquals(Collections.emptyList(), errors);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testWithMaxBufferedPayloadRejectsANegativeLimit()
+    {
+        new IsoBoxReaders(PLAIN, Collections.<IsoBoxReader>emptyList()).withMaxBufferedPayload(-1);
+    }
+
     private static Run run(IsoBoxLayout layout, byte[] file, String... paths) throws IOException
     {
         Run run = new Run();
