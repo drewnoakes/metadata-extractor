@@ -149,7 +149,7 @@ public class Mp3Reader
             }
 
             if (frequency != -1 && bitrate != 0 && bitrate != 15) {
-                int frameSize = ((setBitrate(bitrate, layer, id) * 1000) * 144) / frequency;
+                int frameSize = getFrameSize(setBitrate(bitrate, layer, id) * 1000, frequency, layer, id);
                 directory.setString(Mp3Directory.TAG_FRAME_SIZE, frameSize + " bytes");
             }
         } catch (IOException e) {
@@ -159,23 +159,35 @@ public class Mp3Reader
         }
     }
 
+    /** Gets the size of a frame in bytes, without padding. */
+    private static int getFrameSize(int bitsPerSecond, int frequency, int layer, int id)
+    {
+        // Layer I has 384 samples per frame, in slots of four bytes
+        if (layer == 3)
+            return 12 * bitsPerSecond / frequency * 4;
+
+        // Layer III has 576 samples per frame in MPEG-2, all others have 1152
+        int samplesPerFrame = layer == 1 && id == 2 ? 576 : 1152;
+        return samplesPerFrame / 8 * bitsPerSecond / frequency;
+    }
+
     private static int setBitrate(int bitrate, int layer, int id)
     {
         int[][] bitrateMapping = new int[14][6];
-        bitrateMapping[0] = new int[]{32, 32, 32, 32, 32, 8};
-        bitrateMapping[1] = new int[]{64, 48, 40, 64, 48, 16};
-        bitrateMapping[2] = new int[]{96, 56, 48, 96, 56, 24};
-        bitrateMapping[3] = new int[]{128, 64, 56, 128, 64, 32};
-        bitrateMapping[4] = new int[]{160, 80, 64, 160, 80, 64};
-        bitrateMapping[5] = new int[]{192, 96, 80, 192, 96, 80};
-        bitrateMapping[6] = new int[]{224, 112, 96, 224, 112, 56};
-        bitrateMapping[7] = new int[]{256, 128, 112, 256, 128, 64};
-        bitrateMapping[8] = new int[]{288, 160, 128, 28, 160, 128};
-        bitrateMapping[9] = new int[]{320, 192, 160, 320, 192, 160};
-        bitrateMapping[10] = new int[]{352, 224, 192, 352, 224, 112};
-        bitrateMapping[11] = new int[]{384, 256, 224, 384, 256, 128};
-        bitrateMapping[12] = new int[]{416, 320, 256, 416, 320, 256};
-        bitrateMapping[13] = new int[]{448, 384, 320, 448, 384, 320};
+        bitrateMapping[0] = new int[]{32, 32, 32, 32, 8, 8};
+        bitrateMapping[1] = new int[]{64, 48, 40, 48, 16, 16};
+        bitrateMapping[2] = new int[]{96, 56, 48, 56, 24, 24};
+        bitrateMapping[3] = new int[]{128, 64, 56, 64, 32, 32};
+        bitrateMapping[4] = new int[]{160, 80, 64, 80, 40, 40};
+        bitrateMapping[5] = new int[]{192, 96, 80, 96, 48, 48};
+        bitrateMapping[6] = new int[]{224, 112, 96, 112, 56, 56};
+        bitrateMapping[7] = new int[]{256, 128, 112, 128, 64, 64};
+        bitrateMapping[8] = new int[]{288, 160, 128, 144, 80, 80};
+        bitrateMapping[9] = new int[]{320, 192, 160, 160, 96, 96};
+        bitrateMapping[10] = new int[]{352, 224, 192, 176, 112, 112};
+        bitrateMapping[11] = new int[]{384, 256, 224, 192, 128, 128};
+        bitrateMapping[12] = new int[]{416, 320, 256, 224, 144, 144};
+        bitrateMapping[13] = new int[]{448, 384, 320, 256, 160, 160};
 
         int xPos = 0;
         int yPos = bitrate - 1;
