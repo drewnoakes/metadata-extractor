@@ -23,6 +23,8 @@ package com.drew.lang;
 
 import org.junit.Test;
 
+import java.util.Locale;
+
 import static org.junit.Assert.assertEquals;
 
 /**
@@ -47,5 +49,46 @@ public class GeoLocationTest
         assertEquals(32.0, dms[0], 0.0001);
         assertEquals(41.0, dms[1], 0.0001);
         assertEquals(52.8, dms[2], 0.0001);
+    }
+
+    @Test
+    public void testNegativeFractionalDegree()
+    {
+        double[] dms = GeoLocation.decimalToDegreesMinutesSeconds(-0.1278);
+        assertEquals(0, Double.compare(-0.0, dms[0]));
+        assertEquals(7.0, dms[1], 0.0001);
+        assertEquals(40.08, dms[2], 0.0001);
+    }
+
+    @Test
+    public void testDecimalToDegreesMinutesSecondsString()
+    {
+        Locale original = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.US);
+            assertEquals("0\u00B0 0' 0\"", GeoLocation.decimalToDegreesMinutesSecondsString(0));
+            assertEquals("0\u00B0 0' 0\"", GeoLocation.decimalToDegreesMinutesSecondsString(-0.0));
+            assertEquals("1\u00B0 0' 0\"", GeoLocation.decimalToDegreesMinutesSecondsString(1));
+            assertEquals("-1\u00B0 0' 0\"", GeoLocation.decimalToDegreesMinutesSecondsString(-1));
+            assertEquals("-12\u00B0 19' 17.76\"", GeoLocation.decimalToDegreesMinutesSecondsString(-12.3216));
+
+            String positive = GeoLocation.decimalToDegreesMinutesSecondsString(0.1278);
+            assertEquals("-" + positive, GeoLocation.decimalToDegreesMinutesSecondsString(-0.1278));
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, original);
+        }
+    }
+
+    @Test
+    public void testToDMSString()
+    {
+        Locale original = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.US);
+            GeoLocation quito = new GeoLocation(-0.1807, -78.4678);
+            assertEquals("-0\u00B0 10' 50.52\", -78\u00B0 28' 4.08\"", quito.toDMSString());
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, original);
+        }
     }
 }
