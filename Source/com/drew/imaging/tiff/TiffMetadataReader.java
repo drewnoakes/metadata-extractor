@@ -23,11 +23,20 @@ import com.drew.lang.RandomAccessFileReader;
 import com.drew.lang.RandomAccessReader;
 import com.drew.lang.RandomAccessStreamReader;
 import com.drew.lang.annotations.NotNull;
+import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
+import com.drew.metadata.Tag;
+import com.drew.metadata.exif.ExifDirectoryBase;
+import com.drew.metadata.exif.ExifIFD0Directory;
+import com.drew.metadata.exif.ExifImageDirectory;
+import com.drew.metadata.exif.ExifSubIFDDirectory;
+import com.drew.metadata.exif.ExifThumbnailDirectory;
 import com.drew.metadata.exif.ExifTiffHandler;
 import com.drew.metadata.file.FileSystemMetadataReader;
 
 import java.io.*;
+import java.util.IdentityHashMap;
+import java.util.Map;
 
 /**
  * Obtains all available metadata from TIFF formatted files.  Note that TIFF files include many digital camera RAW
@@ -66,8 +75,95 @@ public class TiffMetadataReader
     public static Metadata readMetadata(@NotNull RandomAccessReader reader) throws IOException, TiffProcessingException
     {
         Metadata metadata = new Metadata();
-        ExifTiffHandler handler = new ExifTiffHandler(metadata, null, 0);
+        ExifTiffHandler handler = new ExifTiffHandler(metadata, null, 0)
+        {
+            @Override
+            public boolean hasFollowerIfd()
+            {
+                // The next IFD's own tags determine whether it is a page. Keep it
+                // separate until those tags have been read, even without PageNumber.
+                if (_currentDirectory instanceof ExifImageDirectory
+                    || (_currentDirectory instanceof ExifIFD0Directory && !isCameraImage(_currentDirectory, _metadata))) {
+                    pushDirectory(ExifImageDirectory.class);
+                    return true;
+                }
+                return super.hasFollowerIfd();
+            }
+        };
         new TiffReader().processTiff(reader, handler, 0);
-        return metadata;
+        return classifyFollowers(metadata);
+    }
+
+    private static boolean isCameraImage(@NotNull Directory first, @NotNull Metadata metadata)
+    {
+        // RAW streams without a filename may be detected as ordinary TIFF.
+        final int dngVersion = 0xC612;
+        if (first.containsTag(dngVersion) || first.containsTag(ExifDirectoryBase.TAG_CFA_PATTERN_2))
+            return true;
+
+        // A TIFF page can retain the original camera's make and exposure time.
+        if (isPage(first, false))
+            return false;
+
+        ExifSubIFDDirectory exif = metadata.getFirstDirectoryOfType(ExifSubIFDDirectory.class);
+        return first.containsTag(ExifDirectoryBase.TAG_MAKE) && exif != null && exif.containsTag(ExifDirectoryBase.TAG_EXPOSURE_TIME);
+    }
+
+    private static boolean isPage(@NotNull Directory directory, boolean inferFromLayout)
+    {
+        Integer type = directory.getInteger(ExifDirectoryBase.TAG_NEW_SUBFILE_TYPE);
+        Integer oldType = directory.getInteger(ExifDirectoryBase.TAG_SUBFILE_TYPE);
+        // Reduced images and transparency masks are not full pages, even when the page bit is set.
+        if ((type != null && (type & 0x5) != 0) || (oldType != null && oldType == 2))
+            return false;
+
+        Directory parent = directory.getParent();
+        if (directory.containsTag(ExifDirectoryBase.TAG_PAGE_NUMBER)
+            || (parent != null && parent.containsTag(ExifDirectoryBase.TAG_PAGE_NUMBER))
+            || (type != null && (type & 2) != 0) || (oldType != null && oldType == 3))
+            return true;
+
+        // JPEGInterchangeFormat and its length can also describe a full TIFF page.
+        // Treat them as thumbnail hints only when there is no page information.
+        if (directory.containsTag(ExifThumbnailDirectory.TAG_THUMBNAIL_OFFSET)
+            || directory.containsTag(ExifThumbnailDirectory.TAG_THUMBNAIL_LENGTH))
+            return false;
+
+        return inferFromLayout && directory.containsTag(ExifDirectoryBase.TAG_IMAGE_WIDTH)
+            && directory.containsTag(ExifDirectoryBase.TAG_IMAGE_HEIGHT)
+            && (directory.containsTag(ExifDirectoryBase.TAG_STRIP_OFFSETS) || directory.containsTag(ExifDirectoryBase.TAG_TILE_OFFSETS));
+    }
+
+    @NotNull
+    private static Metadata classifyFollowers(@NotNull Metadata metadata)
+    {
+        Map<Directory, Directory> thumbnails = new IdentityHashMap<Directory, Directory>();
+        for (Directory directory : metadata.getDirectories()) {
+            if (directory instanceof ExifImageDirectory && !isPage(directory, true)) {
+                ExifThumbnailDirectory thumbnail = new ExifThumbnailDirectory(0);
+                if (directory.getParent() != null)
+                    thumbnail.setParent(directory.getParent());
+                for (Tag tag : directory.getTags())
+                    thumbnail.setObject(tag.getTagType(), directory.getObject(tag.getTagType()));
+                for (String error : directory.getErrors())
+                    thumbnail.addError(error);
+                thumbnails.put(directory, thumbnail);
+            }
+        }
+        if (thumbnails.isEmpty())
+            return metadata;
+
+        // Keep the original traversal order and parent references, including sub-IFDs.
+        Metadata result = new Metadata();
+        for (Directory directory : metadata.getDirectories()) {
+            Directory thumbnail = thumbnails.get(directory);
+            if (thumbnail != null)
+                directory = thumbnail;
+            Directory parent = thumbnails.get(directory.getParent());
+            if (parent != null)
+                directory.setParent(parent);
+            result.addDirectory(directory);
+        }
+        return result;
     }
 }

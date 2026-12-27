@@ -36,6 +36,7 @@ import com.drew.imaging.png.PngMetadataReader;
 import com.drew.imaging.psd.PsdMetadataReader;
 import com.drew.imaging.raf.RafMetadataReader;
 import com.drew.imaging.tiff.TiffMetadataReader;
+import com.drew.imaging.tiff.TiffReader;
 import com.drew.imaging.wav.WavMetadataReader;
 import com.drew.imaging.webp.WebpMetadataReader;
 import com.drew.lang.RandomAccessStreamReader;
@@ -46,6 +47,7 @@ import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.Tag;
 import com.drew.metadata.exif.ExifIFD0Directory;
+import com.drew.metadata.exif.ExifTiffHandler;
 import com.drew.metadata.file.FileSystemMetadataReader;
 import com.drew.metadata.file.FileTypeDirectory;
 import com.drew.metadata.xmp.XmpDirectory;
@@ -174,7 +176,14 @@ public class ImageMetadataReader
             case ThreeFR:
             case Pef:
             case Srw:
-                return TiffMetadataReader.readMetadata(new RandomAccessStreamReader(inputStream, RandomAccessStreamReader.DEFAULT_CHUNK_LENGTH, streamLength));
+                RandomAccessStreamReader reader = new RandomAccessStreamReader(inputStream, RandomAccessStreamReader.DEFAULT_CHUNK_LENGTH, streamLength);
+                if (fileType == FileType.Tiff)
+                    return TiffMetadataReader.readMetadata(reader);
+
+                // Preserve Exif thumbnail handling for TIFF-based RAW formats.
+                Metadata metadata = new Metadata();
+                new TiffReader().processTiff(reader, new ExifTiffHandler(metadata, null, 0), 0);
+                return metadata;
             case Psd:
                 return PsdMetadataReader.readMetadata(inputStream);
             case Png:
