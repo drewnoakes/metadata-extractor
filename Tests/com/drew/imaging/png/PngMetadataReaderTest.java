@@ -133,6 +133,38 @@ public class PngMetadataReaderTest
     }
 
     @Test
+    public void testTimeChunkIgnoresDefaultLocale() throws Exception
+    {
+        TimeZone defaultTimeZone = TimeZone.getDefault();
+        Locale defaultFormatLocale = Locale.getDefault(Locale.Category.FORMAT);
+
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT"));
+            // Hindi defaults to Devanagari digits, which would be written into the tIME value
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("hi-IN-u-nu-deva"));
+
+            Metadata metadata = processFile("Tests/Data/gimp-8x12-greyscale-alpha-time-background.png");
+
+            PngDirectory timeDirectory = null;
+            for (PngDirectory directory : metadata.getDirectoriesOfType(PngDirectory.class)) {
+                if (PngChunkType.tIME.equals(directory.getPngChunkType()))
+                    timeDirectory = directory;
+            }
+
+            assertNotNull(timeDirectory);
+            assertEquals("2013:01:01 04:08:30", timeDirectory.getString(PngDirectory.TAG_LAST_MODIFICATION_TIME));
+
+            java.util.Date modTime = timeDirectory.getDate(PngDirectory.TAG_LAST_MODIFICATION_TIME);
+            assertNotNull(modTime);
+            assertEquals(1357013310000L, modTime.getTime());
+
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, defaultFormatLocale);
+            TimeZone.setDefault(defaultTimeZone);
+        }
+    }
+
+    @Test
     public void testCompressedIccProfile() throws Exception
     {
         byte[] profile = new byte[IccDirectory.TAG_TAG_COUNT + 4];

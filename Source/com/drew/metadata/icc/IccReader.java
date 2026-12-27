@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -237,7 +238,7 @@ public class IccReader implements JpegSegmentMetadataReader, MetadataReader
 
         if (DateUtil.isValidDate(y, m - 1, d) && DateUtil.isValidTime(h, M, s))
         {
-            String dateString = String.format("%04d:%02d:%02d %02d:%02d:%02d", y, m, d, h, M, s);
+            String dateString = String.format(Locale.US, "%04d:%02d:%02d %02d:%02d:%02d", y, m, d, h, M, s);
             directory.setString(tagType, dateString);
         }
         else

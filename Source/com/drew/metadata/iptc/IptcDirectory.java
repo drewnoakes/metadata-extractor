@@ -31,6 +31,7 @@ import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Describes tags used by the International Press Telecommunications Council (IPTC) metadata format.
@@ -309,7 +310,7 @@ public class IptcDirectory extends Directory
             return null;
 
         try {
-            DateFormat parser = new SimpleDateFormat("yyyyMMddHHmmssZ");
+            DateFormat parser = new SimpleDateFormat("yyyyMMddHHmmssZ", Locale.US);
             return parser.parse(date + time);
         } catch (ParseException e) {
             return null;

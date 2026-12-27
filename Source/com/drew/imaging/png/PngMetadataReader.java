@@ -343,7 +343,7 @@ public class PngMetadataReader
             int second = reader.getUInt8();
             PngDirectory directory = new PngDirectory(PngChunkType.tIME);
             if (DateUtil.isValidDate(year, month - 1, day) && DateUtil.isValidTime(hour, minute, second)) {
-                String dateString = String.format("%04d:%02d:%02d %02d:%02d:%02d", year, month, day, hour, minute, second);
+                String dateString = String.format(Locale.US, "%04d:%02d:%02d %02d:%02d:%02d", year, month, day, hour, minute, second);
                 directory.setString(PngDirectory.TAG_LAST_MODIFICATION_TIME, dateString);
             } else {
                 directory.addError(String.format(
