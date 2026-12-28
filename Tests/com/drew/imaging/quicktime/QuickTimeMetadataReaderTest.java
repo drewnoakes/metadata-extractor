@@ -21,9 +21,11 @@
 package com.drew.imaging.quicktime;
 
 import com.drew.imaging.ImageMetadataReader;
+import com.drew.lang.SequentialByteArrayReader;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.mov.QuickTimeDirectory;
+import com.drew.metadata.mov.atoms.Atom;
 import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
 import org.junit.Test;
 
@@ -148,6 +150,59 @@ public class QuickTimeMetadataReaderTest
 
         assertNotNull(directory);
         assertEquals(0x0102, directory.getInt(QuickTimeMetadataDirectory.TAG_ARTIST));
+    }
+
+    @Test
+    public void testAtomTypeIsReadAsLatin1() throws Exception
+    {
+        byte[] bytes = new byte[8];
+        writeAtomHeader(bytes, 0, 8, "\u00A9nam");
+
+        assertEquals("\u00A9nam", new Atom(new SequentialByteArrayReader(bytes)).type);
+    }
+
+    @Test
+    public void testITunesItemWithCopyrightSignIsRead() throws Exception
+    {
+        Metadata metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(createITunesTitleBytes("Title")));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+
+        assertNotNull(directory);
+        assertEquals("Title", directory.getString(0x044C));
+    }
+
+    /**
+     * Builds a file holding 'ftyp', then a 'meta' atom with an 'mdir' handler and an 'ilst' whose
+     * one item, '\u00A9nam', holds the title in a 'data' atom.
+     */
+    private static byte[] createITunesTitleBytes(String title)
+    {
+        final int handlerLength = 33;
+        final int dataLength = 8 + 8 + title.length();
+        final int itemLength = 8 + dataLength;
+
+        byte[] bytes = new byte[FTYP_LENGTH + 8 + handlerLength + 8 + itemLength];
+        writeFileType(bytes);
+        int offset = FTYP_LENGTH;
+        writeAtomHeader(bytes, offset, bytes.length - FTYP_LENGTH, "meta");
+        offset += 8;
+
+        writeAtomHeader(bytes, offset, handlerLength, "hdlr");
+        writeString(bytes, offset + 16, "mdir");
+        offset += handlerLength;
+
+        writeAtomHeader(bytes, offset, 8 + itemLength, "ilst");
+        offset += 8;
+        writeAtomHeader(bytes, offset, itemLength, "\u00A9nam");
+        offset += 8;
+
+        // The type indicator (1: UTF-8) and locale precede the value
+        writeAtomHeader(bytes, offset, dataLength, "data");
+        writeUInt32(bytes, offset + 8, 1);
+        writeString(bytes, offset + 16, title);
+
+        return bytes;
     }
 
     /**

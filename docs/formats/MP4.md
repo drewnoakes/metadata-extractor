@@ -55,6 +55,11 @@ Media header values are kept per track, so a track without `mdhd` does not take
 the values of the track before it. Each `uuid` box at the top level, in `moov` or
 in `trak` gets one `Mp4UuidBoxDirectory`.
 
+## Java UUID payloads
+
+Java dispatches recognized UUID-box payloads to its Exif, IPTC, Photoshop
+image resource, and XMP readers.
+
 ## References
 
 - ISO/IEC 14496-12:2015, as cited by the original Java package documentation:
