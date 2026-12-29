@@ -37,7 +37,9 @@ another format. `USER_DATA_READER`, which reads location, title, comment and
 
 The MP4 layout is the standard ISO layout (`IsoStandardLayout`) with QuickTime's
 deviations: a `meta` box in `moov` or `trak` without a FullBox header, its `keys`
-box, and sound descriptions of version 1 and 2. The walk descends only into
+box, and sound descriptions of version 1 and 2. A `meta` box in `moov` or `trak`
+is found in both forms, so the layout looks at its first four bytes: version and
+flags of a FullBox are 0, the size of a first child box is not. The walk descends only into
 containers on the way to a registered path and skips everything else unread. A
 box is read where its path says it is: an `hdlr` or `minf` box outside
 `moov/trak/mdia` does not start a media directory. A box with several readers is

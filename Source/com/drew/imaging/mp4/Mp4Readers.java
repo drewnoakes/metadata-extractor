@@ -75,7 +75,9 @@ final class Mp4Readers
 
     /**
      * The standard layout, with QuickTime's {@code meta} in {@code moov} and {@code trak}, which
-     * has no FullBox header, its {@code keys}, which has one plus an entry count, and its sound
+     * has no FullBox header (the standard one, which has, is told apart by its first four
+     * bytes: version and flags are 0, the size of a first child box is not), its {@code keys},
+     * which has a FullBox header plus an entry count, and its sound
      * descriptions of version 1 and 2, which have 16 and 36 more bytes before their boxes than
      * an audio sample entry, in a {@code stsd} of version 0.
      */
@@ -88,8 +90,15 @@ final class Mp4Readers
             IsoBoxContext parent = box.parent();
             String parentType = parent == null || parent.parent() == null ? "" : parent.box().type;
             SequentialReader payload = box.payload();
-            if (type.equals("meta") && (parentType.equals("moov") || parentType.equals("trak")))
+            if (type.equals("meta") && (parentType.equals("moov") || parentType.equals("trak"))) {
+                long size = box.box().payloadSize;
+                if (size != -1 && size < 8)
+                    return false;
+                byte[] start = payload.getBytes(4);
+                if ((start[0] | start[1] | start[2] | start[3]) != 0)
+                    box.firstChildStartsWith(start);
                 return true;
+            }
             if (type.equals("keys") && parentType.equals("meta")) {
                 payload.skip(8);
                 return true;
@@ -124,6 +133,13 @@ final class Mp4Readers
 
     static final Layout LAYOUT = new Layout();
 
+    /** Marks a metadata item whose first {@code data} box was read: the item's value is its first one. */
+    private static final class FirstValue
+    {
+    }
+
+    private static final FirstValue FIRST_VALUE = new FirstValue();
+
     static final IsoBoxReader USER_DATA_READER = new IsoBoxReader()
     {
         @NotNull
@@ -155,6 +171,10 @@ final class Mp4Readers
                     directory.setDouble(Mp4Directory.TAG_LONGITUDE, Double.parseDouble(matcher.group(2)));
                 }
             } else if (type.equals("data")) {
+                IsoBoxContext item = box.parent();
+                if (item.get(FirstValue.class) != null)
+                    return;
+                item.put(FirstValue.class, FIRST_VALUE);
                 if (box.box().payloadSize <= 8)
                     return;
                 payload.skip(8);
