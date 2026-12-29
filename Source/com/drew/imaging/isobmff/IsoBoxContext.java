@@ -69,6 +69,8 @@ public final class IsoBoxContext
     final WalkState _walk;
     @Nullable
     private List<IsoBoxReaders.Callback> _whenDone;
+    @Nullable
+    private byte[] _firstChildHeader;
 
     /** Receives the problems of a walk. */
     public interface ErrorHandler
@@ -226,6 +228,15 @@ public final class IsoBoxContext
     @NotNull
     public IsoBoxIterator children() throws IOException
     {
+        IsoBoxIterator children = childrenFromHere();
+        byte[] header = _firstChildHeader;
+        _firstChildHeader = null;
+        return header == null ? children : children.startingWith(header);
+    }
+
+    @NotNull
+    private IsoBoxIterator childrenFromHere() throws IOException
+    {
         if (_iterator != null)
             return _iterator.children();
         if (_bytes != null) {
@@ -236,6 +247,25 @@ public final class IsoBoxContext
             return new IsoBoxIterator(new OffsetSequentialReader(payload(), offset), offset + _bytes.length, depth);
         }
         throw new IllegalStateException("No payload outside readBox or enterContainer");
+    }
+
+    /**
+     * Says that {@code read}, the bytes of the payload read last, are the start of the first
+     * child box's header, for a layout that has to look at the payload to tell what it starts
+     * with, such as a {@code meta} box that comes with and without a FullBox header.
+     * {@link #children()} then starts with that box.
+     *
+     * @param read up to 8 bytes; the rest of the 8 header bytes is read here
+     */
+    public void firstChildStartsWith(@NotNull byte[] read) throws IOException
+    {
+        if (read.length > 8)
+            throw new IllegalArgumentException("A box header has 8 bytes before its payload or large size: " + read.length);
+        byte[] header = new byte[8];
+        System.arraycopy(read, 0, header, 0, read.length);
+        if (read.length < 8)
+            payload().getBytes(header, read.length, 8 - read.length);
+        _firstChildHeader = header;
     }
 
     /** The number of boxes this box is nested in: 0 for a box at the top level. */
@@ -339,6 +369,7 @@ public final class IsoBoxContext
         _iterator = iterator;
         _bytes = null;
         _payload = null;
+        _firstChildHeader = null;
     }
 
     /** As {@link #stream}, for skipping through the payload: it is never read in one piece. */
@@ -356,6 +387,7 @@ public final class IsoBoxContext
     {
         _iterator = null;
         _bytes = bytes;
+        _firstChildHeader = null;
         _payload = new OffsetByteArrayReader(bytes, 0, 0);
     }
 
@@ -364,6 +396,7 @@ public final class IsoBoxContext
         _iterator = null;
         _bytes = null;
         _payload = null;
+        _firstChildHeader = null;
     }
 
     /** The value stored under {@code key} here or in the nearest enclosing box, or {@code null}. */
