@@ -322,7 +322,8 @@ public final class IsoBoxContext
      * boxes locate rather than a path, such as HEIF items or track samples. The walk hands them
      * to {@code reader} when it passes that position inside a box no reader is registered for,
      * skipping everything else. A range in a box the walk has kept (see
-     * {@link IsoBoxReader#getLocatingPaths}) is read at once. A range the walk has already passed
+     * {@link IsoBoxReader#getLocatingPaths}) is read once the top-level box being read is done,
+     * together with the others asked for until then, in input order. A range the walk has already passed
      * is read by position at the end when the input allows that (see {@link IsoInput}), and is
      * reported as not read otherwise.
      */
@@ -333,12 +334,10 @@ public final class IsoBoxContext
             return;
         }
         Ranges.Range range = new Ranges.Range(offset, length, reader);
-        Retained kept = _walk.retained(offset, length);
-        if (kept != null) {
-            kept.serve(range);
-            return;
-        }
-        _walk.ranges.add(range);
+        if (_walk.retained(offset, length) != null)
+            _walk.keptRanges.add(range);
+        else
+            _walk.ranges.add(range);
     }
 
     /** A top-level box the walk kept in memory for ranges asked for after passing it. */

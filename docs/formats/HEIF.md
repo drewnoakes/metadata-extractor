@@ -34,8 +34,9 @@ a `File` or `RandomAccessReader` input (`HeifMetadataReader.readMetadata(IsoInpu
 item data by position after the walk; an `InputStream` input keeps the top-level
 boxes before `meta` in memory until `meta` is read, up to
 `IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD` (64 MiB) in all, and reports the
-items as not read beyond that. With `meta` before `mdat`, the usual order,
-nothing is buffered either way.
+items as not read beyond that. Item data is handed over in input order in each
+of these cases. With `meta` before `mdat`, the usual order, nothing is buffered
+either way.
 
 This is not a complete feature inventory. Do not
 infer equivalent item, property, Exif, XMP, thumbnail, or transformation support
