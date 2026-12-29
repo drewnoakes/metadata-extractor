@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.mp4.media;
@@ -26,10 +25,10 @@ import java.util.HashMap;
 
 public class Mp4HintDirectory extends Mp4MediaDirectory
 {
-    public static final int TAG_MAX_PDU_SIZE = 101;
-    public static final int TAG_AVERAGE_PDU_SIZE = 102;
-    public static final int TAG_MAX_BITRATE = 103;
-    public static final int TAG_AVERAGE_BITRATE = 104;
+    public static final int TAG_MAX_PDU_SIZE = 701;
+    public static final int TAG_AVERAGE_PDU_SIZE = 702;
+    public static final int TAG_MAX_BITRATE = 703;
+    public static final int TAG_AVERAGE_BITRATE = 704;
 
     public Mp4HintDirectory()
     {
