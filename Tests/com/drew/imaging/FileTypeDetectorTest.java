@@ -87,7 +87,7 @@ public class FileTypeDetectorTest
     public void testDetectFileTypeWithPartialMpegData() throws IOException
     {
         // Test with partial MPEG data (needs 3 bytes but only provide 2)
-        byte[] bytes = new byte[]{(byte)0xFF, (byte)0xE0};
+        byte[] bytes = new byte[]{(byte)0xFF, (byte)0xFB};
         ByteArrayInputStream inputStream = new ByteArrayInputStream(bytes);
         
         FileType fileType = FileTypeDetector.detectFileType(inputStream);
