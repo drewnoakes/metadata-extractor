@@ -749,6 +749,17 @@ public class IsoBoxReadersTest
         assertEquals("More than 100 problems in this file; the rest are not reported", errors.get(IsoBoxContext.MAX_ERRORS));
     }
 
+    @Test
+    public void testTheLimitHoldsWhenTheCountCannotGrow() throws Exception
+    {
+        List<String> errors = new ArrayList<String>();
+        IsoBoxContext root = IsoBoxContext.root(new Metadata(), collect(errors));
+        root._walk.errorsReported = Integer.MAX_VALUE;
+        root.addError("one more");
+        root.addError("and another");
+        assertEquals(Collections.<String>emptyList(), errors);
+    }
+
     private static IsoBoxContext.ErrorHandler collect(final List<String> errors)
     {
         return new IsoBoxContext.ErrorHandler()

@@ -191,10 +191,11 @@ public final class IsoBoxContext
 
     private void report(@NotNull String message, @Nullable IOException cause)
     {
-        int reported = ++_walk.errorsReported;
-        if (reported <= MAX_ERRORS)
+        if (_walk.errorsReported > MAX_ERRORS)
+            return;
+        if (++_walk.errorsReported <= MAX_ERRORS)
             _errors.error(_box, message, cause);
-        else if (reported == MAX_ERRORS + 1)
+        else
             _errors.error(null, "More than " + MAX_ERRORS + " problems in this file; the rest are not reported", null);
     }
 
