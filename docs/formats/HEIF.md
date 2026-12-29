@@ -27,3 +27,15 @@ This is not a complete feature inventory. Do not
 infer equivalent item, property, Exif, XMP, thumbnail, or transformation support
 from the shared format name. Compare the same sample bytes and the applicable
 specification before recording a capability gap or claiming parity.
+
+## Directory relationships
+
+Java's file-type and picture-handler directories remain peers. Handler selection
+does not establish containment, and the picture handler aggregates properties
+and metadata from multiple items. Its Exif, XMP and ICC extraction roots remain
+unparented rather than implying unverified image-item ownership. Existing nested
+TIFF relationships are retained.
+
+The .NET implementation has different property-directory representations,
+including existing property-to-ICC links. No new item-association or containment
+relationships are inferred in either implementation.

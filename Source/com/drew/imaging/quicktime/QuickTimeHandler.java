@@ -46,6 +46,13 @@ public abstract class QuickTimeHandler<T extends QuickTimeDirectory>
     @NotNull
     protected abstract T createDirectory();
 
+    protected <H extends QuickTimeHandler<?>> H withParent(H child)
+    {
+        if (child != this)
+            child.directory.setParent(directory);
+        return child;
+    }
+
     protected abstract boolean shouldAcceptAtom(@NotNull Atom atom);
 
     protected abstract boolean shouldAcceptContainer(@NotNull Atom atom);

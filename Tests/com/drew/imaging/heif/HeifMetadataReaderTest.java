@@ -22,6 +22,7 @@ package com.drew.imaging.heif;
 import com.drew.imaging.ImageMetadataReader;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
+import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.heif.HeifDirectory;
 import com.drew.metadata.icc.IccDirectory;
 import com.drew.metadata.xmp.XmpDirectory;
@@ -197,6 +198,52 @@ public class HeifMetadataReaderTest
         assertEquals(132, directory.getInt(IccDirectory.TAG_PROFILE_BYTE_COUNT));
     }
 
+    @Test
+    public void testHandlerAndItemDirectoriesRemainPeerRoots() throws Exception
+    {
+        Metadata xmpMetadata = readSingleItemFile("application/rdf+xml");
+        assertHeifDirectoriesAreRoots(xmpMetadata, 2);
+        XmpDirectory xmp = xmpMetadata.getFirstDirectoryOfType(XmpDirectory.class);
+        assertNotNull(xmp);
+        assertNull(xmp.getParent());
+
+        byte[] tiff = new byte[] {0, 0, 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        Metadata exifMetadata = readSingleItemFile("Exif", "", tiff);
+        assertHeifDirectoriesAreRoots(exifMetadata, 2);
+        ExifIFD0Directory exif = exifMetadata.getFirstDirectoryOfType(ExifIFD0Directory.class);
+        assertNotNull(exif);
+        assertFalse(exif.hasErrors());
+        assertNull(exif.getParent());
+    }
+
+    @Test
+    public void testColourInformationIccProfilesRemainRoots() throws Exception
+    {
+        for (String colourType : new String[] {"prof", "rICC"}) {
+            byte[] hdlr = box("hdlr", concat(new byte[8], ascii("pict"), new byte[13]));
+            byte[] colr = box("colr", concat(ascii(colourType), new byte[128]));
+            byte[] meta = box("meta", concat(new byte[4], hdlr, box("iprp", box("ipco", colr))));
+            byte[] ftyp = box("ftyp", concat(ascii("heic"), new byte[4], ascii("mif1")));
+
+            Metadata metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp, meta)));
+
+            assertHeifDirectoriesAreRoots(metadata, 2);
+            IccDirectory icc = metadata.getFirstDirectoryOfType(IccDirectory.class);
+            assertNotNull(colourType, icc);
+            assertNull(colourType, icc.getParent());
+        }
+    }
+
+    private static void assertHeifDirectoriesAreRoots(Metadata metadata, int expectedCount)
+    {
+        int count = 0;
+        for (HeifDirectory directory : metadata.getDirectoriesOfType(HeifDirectory.class)) {
+            assertNull(directory.getParent());
+            count++;
+        }
+        assertEquals(expectedCount, count);
+    }
+
     /** Reads a file whose 'meta' box describes a single 'mime' item, stored in 'mdat', holding an XMP packet. */
     private static Metadata readSingleItemFile(String contentType) throws Exception
     {
@@ -217,11 +264,22 @@ public class HeifMetadataReaderTest
         byte[] xmp = ("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
             + "<rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:CreatorTool=\"Test\"/>"
             + "</rdf:RDF></x:xmpmeta>").getBytes(StandardCharsets.UTF_8);
+        return readItemFile("mime", contentType, xmp, prefix, extendedMediaData, extendedItemInfo);
+    }
 
+    /** Reads a file whose 'meta' box describes a single item of {@code itemType}, stored in 'mdat'. */
+    private static Metadata readSingleItemFile(String itemType, String contentType, byte[] payload) throws Exception
+    {
+        return readItemFile(itemType, contentType, payload, new byte[0], false, false);
+    }
+
+    private static Metadata readItemFile(String itemType, String contentType, byte[] payload, byte[] prefix,
+                                         boolean extendedMediaData, boolean extendedItemInfo) throws Exception
+    {
         // hdlr: version and flags, pre-defined, handler type, three reserved words, empty name
         byte[] hdlr = box("hdlr", concat(new byte[8], ascii("pict"), new byte[13]));
         // infe version 2: item ID 1, protection index 0, item type, empty name, content type
-        byte[] infePayload = concat(new byte[] {2, 0, 0, 0, 0, 1, 0, 0}, ascii("mime"), new byte[1], ascii(contentType), new byte[1]);
+        byte[] infePayload = concat(new byte[] {2, 0, 0, 0, 0, 1, 0, 0}, ascii(itemType), new byte[1], ascii(contentType), new byte[1]);
         byte[] infe = extendedItemInfo
             ? concat(int32(1), ascii("infe"), int32(0), int32(16 + infePayload.length), infePayload)
             : box("infe", infePayload);
@@ -231,19 +289,19 @@ public class HeifMetadataReaderTest
         byte[] ftyp = box("ftyp", concat(ascii("heic"), new byte[4], ascii("mif1")));
         int ilocLength = 8 + 4 + 2 + 2 + 2 + 2 + 2 + 4 + 4;
         int metaLength = 8 + 4 + hdlr.length + iinf.length + ilocLength;
-        int xmpOffset = extendedMediaData
+        int payloadOffset = extendedMediaData
             ? ftyp.length + prefix.length + 16
             : ftyp.length + prefix.length + metaLength + 8;
 
         // iloc version 0: 4-byte offsets and lengths, no base offset, one item with one extent
-        byte[] iloc = box("iloc", concat(new byte[] {0, 0, 0, 0, 0x44, 0, 0, 1, 0, 1, 0, 0, 0, 1}, int32(xmpOffset), int32(xmp.length)));
+        byte[] iloc = box("iloc", concat(new byte[] {0, 0, 0, 0, 0x44, 0, 0, 1, 0, 1, 0, 0, 0, 1}, int32(payloadOffset), int32(payload.length)));
         byte[] meta = box("meta", concat(new byte[4], hdlr, iinf, iloc));
         assertEquals(metaLength, meta.length);
         if (extendedMediaData) {
-            byte[] mdat = concat(int32(1), ascii("mdat"), int32(0), int32(16 + xmp.length), xmp);
+            byte[] mdat = concat(int32(1), ascii("mdat"), int32(0), int32(16 + payload.length), payload);
             return ImageMetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp, prefix, mdat, meta)));
         }
-        byte[] mdat = box("mdat", xmp);
+        byte[] mdat = box("mdat", payload);
         return ImageMetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp, prefix, meta, mdat)));
     }
 

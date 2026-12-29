@@ -25,6 +25,18 @@ No exhaustive MP4 feature-parity check is implied by this documentation migratio
 Java dispatches recognized UUID-box payloads to its Exif, IPTC, Photoshop
 image resource, and XMP readers.
 
+## Java directory relationships
+
+Media-handler directories and UUID-box directories identify the concrete MP4
+directory whose handler created them as their parent. Decoded Exif, IPTC,
+Photoshop and XMP payloads inside a UUID retain that UUID directory as their
+parent, preserving any deeper relationships. Separate extractions and sibling
+tracks do not acquire parents from one another.
+
+These links provide logical file-level grouping beneath an aggregate MP4
+directory, not an exact box-containment tree or a directory for every ISO box.
+They do not imply that .NET exposes the same directory types.
+
 ## References
 
 - ISO/IEC 14496-12:2015, as cited by the original Java package documentation:

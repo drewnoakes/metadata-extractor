@@ -45,13 +45,13 @@ public class PhotoshopTiffHandler extends ExifTiffHandler
     {
         switch (tagId) {
             case TAG_XMP:
-                new XmpReader().extract(reader.getBytes(tagOffset, byteCount), _metadata);
+                new XmpReader().extract(reader.getBytes(tagOffset, byteCount), _metadata, _currentDirectory);
                 return true;
             case TAG_PHOTOSHOP_IMAGE_RESOURCES:
-                new PhotoshopReader().extract(new SequentialByteArrayReader(reader.getBytes(tagOffset, byteCount)), byteCount, _metadata);
+                new PhotoshopReader().extract(new SequentialByteArrayReader(reader.getBytes(tagOffset, byteCount)), byteCount, _metadata, _currentDirectory);
                 return true;
             case TAG_ICC_PROFILES:
-                new IccReader().extract(new ByteArrayReader(reader.getBytes(tagOffset, byteCount)), _metadata);
+                new IccReader().extract(new ByteArrayReader(reader.getBytes(tagOffset, byteCount)), _metadata, _currentDirectory);
                 return true;
         }
 

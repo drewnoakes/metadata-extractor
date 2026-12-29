@@ -118,15 +118,15 @@ public class Mp4BoxHandler extends Mp4Handler<Mp4Directory>
                 final String HANDLER_META_MEDIA              = "meta";
 
                 if (handlerType.equals(HANDLER_SOUND_MEDIA)) {
-                    return new Mp4SoundHandler(metadata, context);
+                    return withParent(new Mp4SoundHandler(metadata, context));
                 } else if (handlerType.equals(HANDLER_VIDEO_MEDIA)) {
-                    return new Mp4VideoHandler(metadata, context);
+                    return withParent(new Mp4VideoHandler(metadata, context));
                 } else if (handlerType.equals(HANDLER_HINT_MEDIA)) {
-                    return new Mp4HintHandler(metadata, context);
+                    return withParent(new Mp4HintHandler(metadata, context));
                 } else if (handlerType.equals(HANDLER_TEXT_MEDIA)) {
-                    return new Mp4TextHandler(metadata, context);
+                    return withParent(new Mp4TextHandler(metadata, context));
                 } else if (handlerType.equals(HANDLER_META_MEDIA)) {
-                    return new Mp4MetaHandler(metadata, context);
+                    return withParent(new Mp4MetaHandler(metadata, context));
                 }
                 return this;
             } else if (type.equals(Mp4BoxTypes.BOX_MEDIA_HEADER)) {
@@ -134,7 +134,7 @@ public class Mp4BoxHandler extends Mp4Handler<Mp4Directory>
             } else if (type.equals(Mp4BoxTypes.BOX_TRACK_HEADER)) {
                 processTrackHeader(reader);
             } else if (type.equals(Mp4BoxTypes.BOX_USER_DEFINED)) {
-                Mp4UuidBoxHandler userBoxHandler = new Mp4UuidBoxHandler(metadata);
+                Mp4UuidBoxHandler userBoxHandler = withParent(new Mp4UuidBoxHandler(metadata));
                 userBoxHandler.processBox(type, payload, boxSize, context);
             } else if (type.equals(Mp4BoxTypes.BOX_USER_DATA)) {
                 processUserData(reader, payload.length);

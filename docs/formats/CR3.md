@@ -84,6 +84,25 @@ CR3 reader reads only the `THMB` and `PRVW` headers, records where each JPEG lie
 when it fits inside its box, and skips the JPEG images unless a replaced reader
 hands them to a callback.
 
+## Directory relationships
+
+The CMT payloads' root directories follow the Exif model: the CMT2 (Exif SubIFD)
+and CMT4 (GPS) roots are children of the CMT1 (IFD0) root, and the CMT3 (Canon
+makernote) root is a child of the CMT2 root.
+
+Both implementations capture the actual roots produced by those payloads and
+link them within the same Canon UUID box, so box order does not matter. A missing
+or duplicated parent payload does not cause a lookup in another UUID box or an
+arbitrary choice between candidate parents. Nested TIFF relationships are
+retained.
+
+- .NET reads these payloads through the QuickTime reader. CMT roots without an
+  unambiguous Exif parent remain roots; there is no CR3 container directory.
+  The public `QuickTimeTiffHandler<T>` type and constructor are unchanged.
+- Java's `Cr3Directory` represents the whole file. It is the parent of the XMP
+  directory and of CMT roots that have no unambiguous Exif parent. Readers given a
+  file context without a `Cr3Directory` do not link CMT roots.
+
 ## Verified implementation differences
 
 | Area | .NET | Java |

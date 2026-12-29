@@ -45,6 +45,13 @@ public abstract class Mp4Handler<T extends Mp4Directory>
     @NotNull
     protected abstract T getDirectory();
 
+    protected <H extends Mp4Handler<?>> H withParent(H child)
+    {
+        if (child != this)
+            child.directory.setParent(directory);
+        return child;
+    }
+
     protected abstract boolean shouldAcceptBox(@NotNull String type);
 
     protected abstract boolean shouldAcceptContainer(@NotNull String type);
