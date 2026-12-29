@@ -94,7 +94,7 @@ public class Mp4BoxHandler extends Mp4Handler<Mp4Directory>
     public Mp4Handler<?> processBox(@NotNull String type, @Nullable byte[] payload, long boxSize, Mp4Context context) throws IOException
     {
         if (payload != null) {
-            SequentialReader reader = new SequentialByteArrayReader(payload);
+            SequentialByteArrayReader reader = new SequentialByteArrayReader(payload);
             if (type.equals(Mp4BoxTypes.BOX_MOVIE_HEADER)) {
                 processMovieHeader(reader);
             } else if (type.equals(Mp4BoxTypes.BOX_FILE_TYPE)) {
@@ -150,7 +150,12 @@ public class Mp4BoxHandler extends Mp4Handler<Mp4Directory>
 
     private static final Pattern COORDINATE_PATTERN = Pattern.compile("([+-]\\d+\\.\\d+)([+-]\\d+\\.\\d+)");
 
-    private void processUserData(@NotNull SequentialReader reader, int length) throws IOException
+    /**
+     * Processes a {@code udta} box. This and its helpers take a {@link SequentialByteArrayReader} over the
+     * buffered payload, so {@link SequentialByteArrayReader#available()} is the exact number of payload bytes
+     * remaining and can bound declared lengths. A stream reader's {@code available()} is only an estimate.
+     */
+    private void processUserData(@NotNull SequentialByteArrayReader reader, int length) throws IOException
     {
         final int LOCATION_CODE = 0xA978797A; // "©xyz"
         final int META_TYPE = 0x6D657461; // "meta"
@@ -195,7 +200,7 @@ public class Mp4BoxHandler extends Mp4Handler<Mp4Directory>
      * Processes a {@code meta} box nested within {@code udta}, looking for an {@code ilst} box that
      * carries iTunes-style metadata such as title and comment.
      */
-    private void processUserDataMeta(@NotNull SequentialReader reader, int length, long blockSize) throws IOException
+    private void processUserDataMeta(@NotNull SequentialByteArrayReader reader, int length, long blockSize) throws IOException
     {
         final int ILST_TYPE = 0x696C7374; // "ilst"
 
@@ -218,7 +223,7 @@ public class Mp4BoxHandler extends Mp4Handler<Mp4Directory>
      * Processes an {@code ilst} box, reading the title ({@code ©nam}) and comment ({@code ©cmt})
      * values. Each recognised entry contains a nested {@code data} atom holding a UTF-8 string.
      */
-    private void processUserDataMetaIlst(@NotNull SequentialReader reader, int length, long blockSize) throws IOException
+    private void processUserDataMetaIlst(@NotNull SequentialByteArrayReader reader, int length, long blockSize) throws IOException
     {
         final int CNAM_TYPE = 0xA96E616D; // "©nam"
         final int CCMT_TYPE = 0xA9636D74; // "©cmt"
@@ -264,7 +269,7 @@ public class Mp4BoxHandler extends Mp4Handler<Mp4Directory>
      * Processes a Windows {@code Xtra} box nested within {@code udta}. This carries additional
      * properties surfaced by the Windows file properties dialog, encoded as UTF-16LE strings.
      */
-    private void processUserDataMetaXtra(@NotNull SequentialReader reader, int length, long blockSize) throws IOException
+    private void processUserDataMetaXtra(@NotNull SequentialByteArrayReader reader, int length, long blockSize) throws IOException
     {
         long initialPosition = reader.getPosition();
 
@@ -299,7 +304,7 @@ public class Mp4BoxHandler extends Mp4Handler<Mp4Directory>
         }
     }
 
-    private String readUserDataMetaXtraValues(@NotNull SequentialReader reader, long entryCount) throws IOException
+    private String readUserDataMetaXtraValues(@NotNull SequentialByteArrayReader reader, long entryCount) throws IOException
     {
         List<String> result = new ArrayList<String>();
         for (long i = 0; i < entryCount; i++) {
