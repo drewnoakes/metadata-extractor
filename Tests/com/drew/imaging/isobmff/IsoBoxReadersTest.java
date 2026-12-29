@@ -746,6 +746,62 @@ public class IsoBoxReadersTest
     }
 
     @Test
+    public void testBoxesAreKeptUpToTheBufferLimitInAll() throws Exception
+    {
+        List<String> got = new ArrayList<String>();
+        byte[] file = join(box("mdat", new byte[] {1, 2, 3}), box("mdat", new byte[] {4, 5, 6}), box("moov", box("stco", new byte[0])));
+        List<String> errors = new ArrayList<String>();
+        // either 'mdat' fits a limit of 4, but not both
+        rangeRequester(got, true, 4, 9, 20).read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Collections.singletonList("mdat@9=2,3"), got);
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("1 range of data (2 bytes, from input offset 20) not read"));
+    }
+
+    @Test
+    public void testRangesAboveTheBufferLimitAreNotReadByPosition() throws Exception
+    {
+        final byte[] file = join(box("mdat", new byte[] {1, 2, 3, 4}), box("moov", box("stco", new byte[0])));
+        IsoInput.Seekable input = new IsoInput.Seekable()
+        {
+            @Override
+            public long length()
+            {
+                return file.length;
+            }
+
+            @Override
+            public void read(long position, @NotNull byte[] buffer, int offset, int count)
+            {
+                System.arraycopy(file, (int) position, buffer, offset, count);
+            }
+        };
+        final List<String> got = new ArrayList<String>();
+        IsoBoxReader reader = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box)
+            {
+                for (final int length : new int[] {4, 3}) {
+                    box.requestRange(8, length, new IsoBoxContext.RangeReader()
+                    {
+                        @Override
+                        public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader reader) throws IOException
+                        {
+                            got.add(length + "=" + reader.getBytes(length).length);
+                        }
+                    });
+                }
+            }
+        }, "moov/stco");
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(reader), 3).read(input, IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Collections.singletonList("3=3"), got);
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("Range at input offset 8 (4 bytes) is too large to read into memory"));
+    }
+
+    @Test
     public void testRangesAfterTheirLocationAreReadInOrder() throws Exception
     {
         List<String> got = new ArrayList<String>();

@@ -46,6 +46,8 @@ final class WalkState
     /** The boxes kept for ranges while a locating box is still to come. */
     @Nullable
     private List<IsoBoxContext.Retained> _retained;
+    /** How many payload bytes the kept boxes hold. */
+    long retainedBytes;
 
     /** Keeps {@code kept} for the rest of the walk. */
     void retain(@NotNull IsoBoxContext.Retained kept)
@@ -72,5 +74,6 @@ final class WalkState
     void releaseRetained()
     {
         _retained = null;
+        retainedBytes = 0;
     }
 }

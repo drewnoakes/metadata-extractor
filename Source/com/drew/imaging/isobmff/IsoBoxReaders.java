@@ -53,9 +53,9 @@ import java.util.List;
  * samples, is asked for with {@link IsoBoxContext#requestRange} and read on the way through the
  * box it lies in, usually {@code mdat}. When that box comes before the box that locates the data,
  * the walk has passed it by the time the range is asked for. Reading a file or a random access
- * reader (see {@link IsoInput}) serves such ranges by position at the end. Reading a stream, the
- * walk keeps the top-level boxes it would
- * skip, up to {@code maxBufferedPayload} each, until it has read every box the readers name in
+ * reader (see {@link IsoInput}) serves such ranges by position at the end, each up to
+ * {@code maxBufferedPayload}. Reading a stream, the walk keeps the top-level boxes it would
+ * skip, up to {@code maxBufferedPayload} in all, until it has read every box the readers name in
  * {@link IsoBoxReader#getLocatingPaths}; with the usual order, {@code meta} or {@code moov} before
  * {@code mdat}, nothing is kept. Ranges that could not be read either way are reported.
  * <p>
@@ -114,7 +114,8 @@ public final class IsoBoxReaders
 
     /**
      * @param maxBufferedPayload the largest payload read into memory for several readers of one
-     *                           box, for ranges that overlap, or kept for ranges asked for later
+     *                           box, for ranges that overlap, or for a range read by position, and
+     *                           the most the walk keeps in all for ranges asked for later
      */
     public IsoBoxReaders(@NotNull IsoBoxLayout layout, @NotNull Iterable<? extends IsoBoxReader> readers, long maxBufferedPayload)
     {
@@ -233,7 +234,7 @@ public final class IsoBoxReaders
     }
 
     /** Reads the pending ranges from {@code input} by position, in order. */
-    private static void seekRanges(IsoInput.Seekable input, IsoBoxContext root) throws IOException
+    private void seekRanges(IsoInput.Seekable input, IsoBoxContext root) throws IOException
     {
         long length = input.length();
         for (Ranges.Range range : root._walk.ranges.takeAll()) {
@@ -241,8 +242,8 @@ public final class IsoBoxReaders
                 root.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) lies outside the input; skipped");
                 continue;
             }
-            if (range.length > Integer.MAX_VALUE) {
-                root.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) is too large to read; skipped");
+            if (range.length > Math.min(_maxBufferedPayload, Integer.MAX_VALUE)) {
+                root.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) is too large to read into memory; skipped");
                 continue;
             }
             try {
@@ -371,6 +372,7 @@ public final class IsoBoxReaders
                     return;
                 }
                 root._walk.retain(kept);
+                root._walk.retainedBytes += kept.bytes.length;
                 if (wanted) {
                     for (Ranges.Range range : ranges.take(box.payloadOffset, end)) {
                         if (kept.covers(range.offset, range.length))
@@ -387,14 +389,14 @@ public final class IsoBoxReaders
         }
 
         /**
-         * Whether to keep {@code box}: a top-level box of known size within the buffer limit, while
-         * a locating box is still to come and the input cannot be read by position. {@code free}
-         * and {@code skip} carry nothing by definition.
+         * Whether to keep {@code box}: a top-level box of known size, while a locating box is still
+         * to come, the input cannot be read by position, and the boxes kept stay within the buffer
+         * limit together. {@code free} and {@code skip} carry nothing by definition.
          */
         private boolean keeps(IsoBoxContext root, IsoBoxContext parent, IsoBox box)
         {
             return root._walk.locatingLeft > 0 && !root._walk.seekable && parent == root
-                && box.payloadSize > 0 && box.payloadSize <= _maxBufferedPayload
+                && box.payloadSize > 0 && box.payloadSize <= _maxBufferedPayload - root._walk.retainedBytes
                 && !box.type.equals("free") && !box.type.equals("skip");
         }
 

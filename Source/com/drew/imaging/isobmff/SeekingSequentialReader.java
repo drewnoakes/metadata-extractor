@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging.isobmff;
@@ -76,6 +75,8 @@ final class SeekingSequentialReader extends SequentialReader
     @Override
     public byte[] getBytes(int count) throws IOException
     {
+        if (count < 0 || count > _length - _position)
+            throw new EOFException("End of data reached.");
         byte[] bytes = new byte[count];
         getBytes(bytes, 0, count);
         return bytes;
