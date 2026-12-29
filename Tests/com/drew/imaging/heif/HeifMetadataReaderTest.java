@@ -37,6 +37,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -329,15 +330,77 @@ public class HeifMetadataReaderTest
             + "</rdf:RDF></x:xmpmeta>").getBytes(StandardCharsets.UTF_8);
     }
 
+    @Test
+    public void testItemLargerThanTheLimitIsNotAssembled() throws Exception
+    {
+        // 70 extents that each repeat the same 1 MiB of 'idat'
+        int[][] extents = new int[70][];
+        Arrays.fill(extents, new int[] {0, 1024 * 1024});
+        Metadata metadata = HeifMetadataReader.readMetadata(new ByteArrayInputStream(itemFile(1, extents, new byte[1024 * 1024], new byte[0])));
+        assertNull(metadata.getFirstDirectoryOfType(XmpDirectory.class));
+        assertEquals(Collections.singletonList("Item 1 has 73400320 bytes, more than the 67108864 byte limit for an item; not read"), errors(metadata));
+    }
+
+    @Test
+    public void testExtentWithNegativeLengthIsReported() throws Exception
+    {
+        byte[] xmp = xmp();
+        int start = itemFile(0, new long[][] {{0, 0}}, null, xmp, "").length - xmp.length;
+        Metadata metadata = HeifMetadataReader.readMetadata(new ByteArrayInputStream(itemFile(0, new long[][] {{start, -1}}, null, xmp, "")));
+        assertEquals(Collections.singletonList("Item 1 has an extent with an offset or length that is not valid; not read"), errors(metadata));
+    }
+
+    @Test
+    public void testExtentInIdatThatOverflowsIsReported() throws Exception
+    {
+        Metadata metadata = HeifMetadataReader.readMetadata(new ByteArrayInputStream(itemFile(1, new long[][] {{Long.MAX_VALUE, 1}}, xmp(), new byte[0], "")));
+        assertEquals(Collections.singletonList("Item 1 has an extent with an offset or length that is not valid; not read"), errors(metadata));
+    }
+
+    @Test
+    public void testExtentAtTheLargestOffsetInTheFileIsReported() throws Exception
+    {
+        Metadata metadata = HeifMetadataReader.readMetadata(new ByteArrayInputStream(itemFile(0, new long[][] {{Long.MAX_VALUE, 0}}, null, xmp(), "")));
+        List<String> errors = errors(metadata);
+        assertEquals(errors.toString(), 1, errors.size());
+        assertTrue(errors.toString(), errors.get(0).startsWith("1 range of data (0 bytes, from input offset " + Long.MAX_VALUE + ") not read"));
+    }
+
+    @Test
+    public void testLongItemNameIsReadFromAStreamThatReportsNothingAvailable() throws Exception
+    {
+        byte[] xmp = xmp();
+        char[] name = new char[20000];
+        Arrays.fill(name, 'n');
+        int start = itemFile(0, new long[][] {{0, 0}}, null, xmp, new String(name)).length - xmp.length;
+        byte[] file = itemFile(0, new long[][] {{start, xmp.length}}, null, xmp, new String(name));
+        Metadata metadata = HeifMetadataReader.readMetadata(new ByteArrayInputStream(file)
+        {
+            @Override
+            public synchronized int available()
+            {
+                return 0;
+            }
+        });
+        assertNotNull(errors(metadata).toString(), metadata.getFirstDirectoryOfType(XmpDirectory.class));
+    }
+
+    private static List<String> errors(Metadata metadata)
+    {
+        List<String> errors = new ArrayList<String>();
+        for (Directory directory : metadata.getDirectories()) {
+            for (String error : directory.getErrors())
+                errors.add(error);
+        }
+        return errors;
+    }
+
     /**
      * A file with one XMP item whose extents use {@code constructionMethod} (0: file offsets,
      * 1: offsets into {@code idat}), an optional 'idat' in 'meta' and an 'mdat' after it.
      */
     private static byte[] itemFile(int constructionMethod, int[][] extents, byte[] idat, byte[] mdat)
     {
-        byte[] hdlr = box("hdlr", concat(new byte[8], ascii("pict"), new byte[13]));
-        byte[] infe = box("infe", concat(new byte[] {2, 0, 0, 0, 0, 1, 0, 0}, ascii("mime"), new byte[1], ascii("application/rdf+xml"), new byte[1]));
-        byte[] iinf = box("iinf", concat(new byte[] {0, 0, 0, 0, 0, 1}, infe));
         ByteArrayOutputStream iloc = new ByteArrayOutputStream();
         // iloc version 1: 4-byte offsets and lengths, no base offset or index, one item
         byte[] head = {1, 0, 0, 0, 0x44, 0, 0, 1, 0, 1, 0, (byte) constructionMethod, 0, 0, 0, (byte) extents.length};
@@ -346,7 +409,28 @@ public class HeifMetadataReaderTest
             byte[] bytes = concat(int32(extent[0]), int32(extent[1]));
             iloc.write(bytes, 0, bytes.length);
         }
-        byte[] meta = box("meta", concat(new byte[4], hdlr, iinf, box("iloc", iloc.toByteArray()), idat == null ? new byte[0] : box("idat", idat)));
+        return itemFile(iloc.toByteArray(), idat, mdat, "");
+    }
+
+    /** As {@link #itemFile(int, int[][], byte[], byte[])}, with 8-byte offsets and lengths and an item called {@code name}. */
+    private static byte[] itemFile(int constructionMethod, long[][] extents, byte[] idat, byte[] mdat, String name)
+    {
+        ByteArrayOutputStream iloc = new ByteArrayOutputStream();
+        byte[] head = {1, 0, 0, 0, (byte) 0x88, 0, 0, 1, 0, 1, 0, (byte) constructionMethod, 0, 0, 0, (byte) extents.length};
+        iloc.write(head, 0, head.length);
+        for (long[] extent : extents) {
+            byte[] bytes = concat(int32((int) (extent[0] >> 32)), int32((int) extent[0]), int32((int) (extent[1] >> 32)), int32((int) extent[1]));
+            iloc.write(bytes, 0, bytes.length);
+        }
+        return itemFile(iloc.toByteArray(), idat, mdat, name);
+    }
+
+    private static byte[] itemFile(byte[] iloc, byte[] idat, byte[] mdat, String name)
+    {
+        byte[] hdlr = box("hdlr", concat(new byte[8], ascii("pict"), new byte[13]));
+        byte[] infe = box("infe", concat(new byte[] {2, 0, 0, 0, 0, 1, 0, 0}, ascii("mime"), ascii(name), new byte[1], ascii("application/rdf+xml"), new byte[1]));
+        byte[] iinf = box("iinf", concat(new byte[] {0, 0, 0, 0, 0, 1}, infe));
+        byte[] meta = box("meta", concat(new byte[4], hdlr, iinf, box("iloc", iloc), idat == null ? new byte[0] : box("idat", idat)));
         byte[] ftyp = box("ftyp", concat(ascii("heic"), new byte[4], ascii("mif1")));
         return concat(ftyp, meta, box("mdat", mdat));
     }

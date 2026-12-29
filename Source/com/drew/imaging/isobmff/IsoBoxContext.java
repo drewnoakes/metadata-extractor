@@ -297,6 +297,10 @@ public final class IsoBoxContext
      */
     public void requestRange(long offset, long length, @NotNull RangeReader reader)
     {
+        if (offset < 0 || length < 0 || length > Long.MAX_VALUE - offset) {
+            addError("Range of " + length + " bytes at input offset " + offset + " is not valid; not read");
+            return;
+        }
         if (_root._ranges == null)
             _root._ranges = new Ranges();
         _root._ranges.add(new Ranges.Range(offset, length, reader));

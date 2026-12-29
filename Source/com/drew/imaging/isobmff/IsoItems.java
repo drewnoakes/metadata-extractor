@@ -46,6 +46,9 @@ public final class IsoItems
 {
     private IsoItems() {}
 
+    /** The largest item read: an item's data is joined in memory, and its extents may repeat the same bytes. */
+    static final long MAX_ITEM_SIZE = IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD;
+
     /** An item, as {@code infe} describes it. */
     public static final class Item
     {
@@ -138,7 +141,7 @@ public final class IsoItems
                 }
                 String type = box.box().type;
                 if (type.equals("infe")) {
-                    Item item = readItemInfo(box.payload());
+                    Item item = readItemInfo(box);
                     if (item != null)
                         meta.items.put(item.id, item);
                 } else if (type.equals("iloc")) {
@@ -151,27 +154,31 @@ public final class IsoItems
     }
 
     @Nullable
-    private static Item readItemInfo(@NotNull SequentialReader reader) throws IOException
+    private static Item readItemInfo(@NotNull IsoBoxContext box) throws IOException
     {
+        SequentialReader reader = box.payload();
         int version = reader.getUInt8();
         reader.skip(3);
         if (version < 2) {
             long id = reader.getUInt16();
             reader.skip(2);
-            String name = string(reader);
-            return new Item(id, "mime", name, string(reader));
+            String name = string(box);
+            return new Item(id, "mime", name, string(box));
         }
         long id = version == 2 ? reader.getUInt16() : reader.getUInt32();
         reader.skip(2);
         String type = reader.getString(4, StandardCharsets.ISO_8859_1);
-        String name = string(reader);
-        return new Item(id, type, name, type.equals("mime") ? string(reader) : null);
+        String name = string(box);
+        return new Item(id, type, name, type.equals("mime") ? string(box) : null);
     }
 
     @NotNull
-    private static String string(@NotNull SequentialReader reader) throws IOException
+    private static String string(@NotNull IsoBoxContext box) throws IOException
     {
-        return reader.getNullTerminatedString((int) Math.min(reader.available(), Integer.MAX_VALUE), StandardCharsets.UTF_8, false);
+        SequentialReader reader = box.payload();
+        long size = box.box().payloadSize;
+        long left = size == -1 ? Integer.MAX_VALUE : Math.max(0, size - reader.getPosition());
+        return reader.getNullTerminatedString((int) Math.min(left, Integer.MAX_VALUE), StandardCharsets.UTF_8, false);
     }
 
     private static void readLocations(@NotNull SequentialReader reader, @NotNull Map<Long, Location> locations) throws IOException
@@ -235,11 +242,20 @@ public final class IsoItems
             Location location = items.locations.get(item.id);
             if (location == null || location.extents.isEmpty() || !accepted(itemReaders, item))
                 continue;
+            long size = size(location);
+            if (size == -1) {
+                file.addError("Item " + item.id + " has an extent with an offset or length that is not valid; not read");
+                continue;
+            }
+            if (size > MAX_ITEM_SIZE) {
+                file.addError("Item " + item.id + " has " + size + " bytes, more than the " + MAX_ITEM_SIZE + " byte limit for an item; not read");
+                continue;
+            }
             if (location.constructionMethod == 1) {
                 byte[] idat = items.idat;
                 ByteArrayOutputStream joined = new ByteArrayOutputStream();
                 for (long[] extent : location.extents) {
-                    if (idat == null || extent[0] < 0 || extent[1] < 0 || extent[0] + extent[1] > idat.length) {
+                    if (idat == null || extent[0] > idat.length || extent[1] > idat.length - extent[0]) {
                         file.addError("Item " + item.id + " lies outside 'idat'");
                         joined = null;
                         break;
@@ -273,6 +289,18 @@ public final class IsoItems
                 });
             }
         }
+    }
+
+    /** The bytes of all extents together, or -1 if an offset or a length is negative or their sum overflows. */
+    private static long size(@NotNull Location location)
+    {
+        long size = 0;
+        for (long[] extent : location.extents) {
+            if (extent[0] < 0 || extent[1] < 0 || extent[1] > Long.MAX_VALUE - extent[0] || extent[1] > Long.MAX_VALUE - size)
+                return -1;
+            size += extent[1];
+        }
+        return size;
     }
 
     private static void dispatch(@NotNull IsoBoxContext file, @NotNull Item item, @NotNull byte[] data, @NotNull List<? extends ItemReader> itemReaders)
