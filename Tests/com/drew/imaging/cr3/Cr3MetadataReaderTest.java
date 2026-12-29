@@ -228,7 +228,7 @@ public class Cr3MetadataReaderTest
 
     private static byte[] canon(byte[] payload) throws IOException
     {
-        return box("moov", box("uuid", join(Cr3Handler.UUID_CANON_MAIN, payload)));
+        return box("moov", box("uuid", join(Cr3Readers.USERTYPE_CANON_MAIN, payload)));
     }
 
     @Test
