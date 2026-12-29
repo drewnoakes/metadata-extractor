@@ -357,7 +357,7 @@ public class IsoSamplesTest
     public void testSampleAtTheLargestOffsetIsReportedAsNotRead() throws Exception
     {
         byte[] stsc = box("stsc", new byte[4], int32(1), int32(1), int32(1), int32(1));
-        byte[] stsz = box("stsz", new byte[4], int32(2), int32(1));
+        byte[] stsz = box("stsz", new byte[4], int32(0), int32(1), int32(0));
         byte[] co64 = box("co64", new byte[4], int32(1), int64(Long.MAX_VALUE));
         byte[] file = join(box("moov", textTrak(3, null, stsc, stsz, co64)), box("mdat", ascii("xx")));
         TextRecorder recorder = new TextRecorder();
@@ -366,7 +366,21 @@ public class IsoSamplesTest
             .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
         assertTrue(recorder.samples.isEmpty());
         assertEquals(1, errors.size());
-        assertTrue(errors.toString(), errors.get(0).startsWith("1 range of data (2 bytes, from input offset " + Long.MAX_VALUE + ") not read"));
+        assertTrue(errors.toString(), errors.get(0).startsWith("1 range of data (0 bytes, from input offset " + Long.MAX_VALUE + ") not read"));
+    }
+
+    @Test
+    public void testSampleThatEndsPastTheLargestOffsetIsReported() throws Exception
+    {
+        byte[] stsc = box("stsc", new byte[4], int32(1), int32(1), int32(1), int32(1));
+        byte[] stsz = box("stsz", new byte[4], int32(2), int32(1));
+        byte[] co64 = box("co64", new byte[4], int32(1), int64(Long.MAX_VALUE));
+        byte[] file = join(box("moov", textTrak(3, null, stsc, stsz, co64)), box("mdat", ascii("xx")));
+        TextRecorder recorder = new TextRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(file, recorder, errors);
+        assertTrue(recorder.samples.isEmpty());
+        assertEquals(Collections.singletonList("Range of 2 bytes at input offset " + Long.MAX_VALUE + " is not valid; not read"), errors);
     }
 
     @Test
