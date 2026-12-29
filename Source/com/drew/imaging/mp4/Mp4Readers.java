@@ -460,17 +460,22 @@ final class Mp4Readers
             long entrySize = reader.getUInt32();
             if (entrySize < 12)
                 break;
-            String keyName = reader.getString((int) reader.getUInt32(), "UTF-8");
+            long keyNameSize = reader.getUInt32();
+            if (keyNameSize > length - reader.getPosition()) {
+                directory.addError("Xtra key name size too large.");
+                break;
+            }
+            String keyName = reader.getString((int) keyNameSize, "UTF-8");
             long entryCount = reader.getUInt32();
             if (keyName.equals("WM/SubTitle")) {
-                directory.setString(Mp4Directory.TAG_SUBTITLE, readXtraValues(reader, entryCount));
+                directory.setString(Mp4Directory.TAG_SUBTITLE, readXtraValues(reader, length, entryCount, directory));
             } else if (keyName.equals("WM/SharedUserRating")) {
                 reader.skip(6);
                 directory.setLong(Mp4Directory.TAG_USER_RATING, reader.getInt64());
             } else if (keyName.equals("WM/Category")) {
-                directory.setString(Mp4Directory.TAG_CATEGORY, readXtraValues(reader, entryCount));
+                directory.setString(Mp4Directory.TAG_CATEGORY, readXtraValues(reader, length, entryCount, directory));
             } else if (keyName.equals("WM/Mood")) {
-                directory.setString(Mp4Directory.TAG_MOOD, readXtraValues(reader, entryCount));
+                directory.setString(Mp4Directory.TAG_MOOD, readXtraValues(reader, length, entryCount, directory));
             }
             long consumed = reader.getPosition() - entryStart;
             if (entrySize > consumed)
@@ -478,7 +483,7 @@ final class Mp4Readers
         }
     }
 
-    private static String readXtraValues(@NotNull SequentialReader reader, long entryCount) throws IOException
+    private static String readXtraValues(@NotNull SequentialReader reader, long length, long entryCount, @NotNull Mp4Directory directory) throws IOException
     {
         List<String> result = new ArrayList<String>();
         for (long i = 0; i < entryCount; i++) {
@@ -486,6 +491,10 @@ final class Mp4Readers
             reader.getUInt16();
             if (valueSize < 6)
                 break;
+            if (valueSize - 6 > length - reader.getPosition()) {
+                directory.addError("Xtra value size too large.");
+                break;
+            }
             result.add(reader.getString((int) valueSize - 6, "UTF-16LE").replace("\0", ""));
         }
         return StringUtil.join(result, " | ");
