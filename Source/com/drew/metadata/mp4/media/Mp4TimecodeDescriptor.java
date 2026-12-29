@@ -17,27 +17,15 @@
  *
  *    https://github.com/drewnoakes/metadata-extractor
  */
-package com.drew.metadata.mov.atoms;
+package com.drew.metadata.mp4.media;
 
-import com.drew.lang.SequentialReader;
+import com.drew.lang.annotations.NotNull;
+import com.drew.metadata.TagDescriptor;
 
-import java.io.IOException;
-
-/**
- * https://developer.apple.com/library/content/documentation/QuickTime/QTFF/QTFFChap1/qtff1.html#//apple_ref/doc/uid/TP40000939-CH203-38195
- *
- * @author Payton Garland
- */
-public class FullAtom extends Atom
+public class Mp4TimecodeDescriptor extends TagDescriptor<Mp4TimecodeDirectory>
 {
-    int version;
-    byte[] flags;
-
-    public FullAtom(SequentialReader reader, Atom atom) throws IOException
+    public Mp4TimecodeDescriptor(@NotNull Mp4TimecodeDirectory directory)
     {
-        super(atom);
-
-        version = reader.getUInt8();
-        flags = reader.getBytes(3);
+        super(directory);
     }
 }
