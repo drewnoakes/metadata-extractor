@@ -57,6 +57,12 @@ Media header values are kept per track, so a track without `mdhd` does not take
 the values of the track before it. Each `uuid` box at the top level, in `moov` or
 in `trak` gets one `Mp4UuidBoxDirectory`.
 
+The location in `udta/©xyz` is an ISO 6709 string. Its latitude and longitude
+are read in all three forms, degrees (`+48.8577`), degrees and minutes
+(`+4851.462`), and degrees, minutes and seconds (`+485127.72`), told apart by
+the number of digits before the point, and stored in degrees. When the string
+has a third coordinate, `Mp4Directory.TAG_ALTITUDE` holds it.
+
 ## Java UUID payloads
 
 Java dispatches recognized UUID-box payloads to its Exif, IPTC, Photoshop
