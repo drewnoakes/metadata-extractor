@@ -36,6 +36,9 @@ final class WalkState
     /** The ranges asked for and not served yet. */
     @NotNull
     final Ranges ranges = new Ranges();
+    /** The ranges asked for that lie in kept boxes, until the top-level box being read is done. */
+    @NotNull
+    final Ranges keptRanges = new Ranges();
     /** Whether the walk can read ranges by position at the end. */
     boolean seekable;
     /** How many of the walk's locating boxes (see {@link IsoBoxReader#getLocatingPaths}) have not been read yet. */
@@ -43,7 +46,7 @@ final class WalkState
     /** Which of the walk's locating boxes have been read, by index. */
     @Nullable
     boolean[] locatingSeen;
-    /** The boxes kept for ranges while a locating box is still to come. */
+    /** The boxes kept for ranges while a locating box is still to come, in input order. */
     @Nullable
     private List<IsoBoxContext.Retained> _retained;
     /** How many payload bytes the kept boxes hold. */
@@ -63,11 +66,19 @@ final class WalkState
     {
         if (_retained == null)
             return null;
-        for (IsoBoxContext.Retained kept : _retained) {
-            if (kept.covers(offset, length))
-                return kept;
+        int low = 0;
+        int high = _retained.size() - 1;
+        while (low <= high) {
+            int middle = (low + high) >>> 1;
+            if (_retained.get(middle).offset <= offset)
+                low = middle + 1;
+            else
+                high = middle - 1;
         }
-        return null;
+        if (high < 0)
+            return null;
+        IsoBoxContext.Retained kept = _retained.get(high);
+        return kept.covers(offset, length) ? kept : null;
     }
 
     /** Forgets the kept boxes. */
@@ -75,5 +86,6 @@ final class WalkState
     {
         _retained = null;
         retainedBytes = 0;
+        keptRanges.takeAll();
     }
 }

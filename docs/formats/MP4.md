@@ -17,7 +17,10 @@ code alone is not enough to identify a payload's meaning.
   file. Sample data that `IsoSamples` asks for from an `mdat` before `moov` is
   read by position from a file, each sample up to
   `IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD` (64 MiB), and from a stream only
-  while the top-level boxes before `moov` fit that limit together.
+  while the top-level boxes before `moov` fit that limit together. Either way
+  the samples are handed over in input order, and a reader that stops the walk
+  gets no further samples. A file that ends inside a box is read like a stream
+  that does: what the box holds up to there is read, and the end is reported.
 - .NET: MP4 metadata is read by
   `MetadataExtractor/Formats/QuickTime/QuickTimeMetadataReader.cs`.
   `MetadataExtractor/Formats/Iso14496/` contains box infrastructure used by the

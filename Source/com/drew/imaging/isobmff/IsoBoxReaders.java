@@ -224,7 +224,7 @@ public final class IsoBoxReaders
     {
         root._walk.seekable = true;
         try {
-            walk(new IsoBoxIterator(new SeekingSequentialReader(input), input.length()), root);
+            walk(new IsoBoxIterator(new SeekingSequentialReader(input), -1), root);
             if (!root._walk.stopped && hasPendingRanges(root))
                 seekRanges(input, root);
         } finally {
@@ -238,6 +238,8 @@ public final class IsoBoxReaders
     {
         long length = input.length();
         for (Ranges.Range range : root._walk.ranges.takeAll()) {
+            if (root._walk.stopped)
+                return;
             if (range.offset < 0 || range.length < 0 || range.length > length || range.offset > length - range.length) {
                 root.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) lies outside the input; skipped");
                 continue;
@@ -264,8 +266,10 @@ public final class IsoBoxReaders
         root._walk.locatingLeft = _locatingCount;
         root._walk.locatingSeen = _locatingCount == 0 ? null : new boolean[_locatingCount];
         try {
-            new Walk().walk(boxes, root, _root.self);
+            Walk walk = new Walk();
+            walk.walk(boxes, root, _root.self);
             root.done();
+            walk.serveKept(root);
         } finally {
             root._walk.releaseRetained();
         }
@@ -313,6 +317,8 @@ public final class IsoBoxReaders
                     List<Node> next = step(nodes, box);
                     if (next.isEmpty()) {
                         skip(boxes, parent, box);
+                        if (parent == parent.root())
+                            serveKept(parent);
                         if (_ended || parent._walk.stopped)
                             return;
                         continue;
@@ -329,6 +335,8 @@ public final class IsoBoxReaders
                     }
                     located(parent.root(), next);
                     context.done();
+                    if (parent == parent.root())
+                        serveKept(parent);
                     if (_ended)
                         return;
                     if (parent._walk.stopped)
@@ -336,6 +344,24 @@ public final class IsoBoxReaders
                 }
             } catch (IOException e) {
                 report(parent, String.valueOf(e.getMessage()), e);
+            }
+        }
+
+        /**
+         * Hands the ranges asked for in kept boxes to their readers, in input order, and those
+         * the readers ask for in turn.
+         */
+        void serveKept(IsoBoxContext root)
+        {
+            WalkState state = root._walk;
+            while (!state.keptRanges.isEmpty()) {
+                for (Ranges.Range range : state.keptRanges.takeAll()) {
+                    if (state.stopped)
+                        return;
+                    IsoBoxContext.Retained kept = state.retained(range.offset, range.length);
+                    if (kept != null)
+                        kept.serve(range);
+                }
             }
         }
 
@@ -375,12 +401,12 @@ public final class IsoBoxReaders
                 root._walk.retainedBytes += kept.bytes.length;
                 if (wanted) {
                     for (Ranges.Range range : ranges.take(box.payloadOffset, end)) {
+                        if (root._walk.stopped)
+                            return;
                         if (kept.covers(range.offset, range.length))
                             kept.serve(range);
                         else
                             context.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) runs past the end of '" + box.type + "'; skipped");
-                        if (root._walk.stopped)
-                            return;
                     }
                 }
             } else if (wanted) {
