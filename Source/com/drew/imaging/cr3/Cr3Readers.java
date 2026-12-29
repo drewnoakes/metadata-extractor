@@ -34,6 +34,7 @@ import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.cr3.Cr3BoxTypes;
 import com.drew.metadata.cr3.Cr3Directory;
+import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.exif.ExifSubIFDDirectory;
 import com.drew.metadata.exif.ExifTiffHandler;
 import com.drew.metadata.exif.GpsDirectory;
@@ -103,7 +104,7 @@ final class Cr3Readers
         @Override
         public void read(@NotNull IsoBoxContext box) throws IOException
         {
-            new XmpReader().extract(box.payloadBytes(), box.metadata());
+            new XmpReader().extract(box.payloadBytes(), box.metadata(), box.root().get(Cr3Directory.class));
         }
     }, UUID_CANON_XMP);
 
@@ -186,35 +187,111 @@ final class Cr3Readers
             {
                 byte[] payload = box.payloadBytes();
                 Metadata metadata = box.metadata();
-                ExifTiffHandler handler = rootClass == null
-                    ? new ExifTiffHandler(metadata, null, 0)
-                    : new FixedRootExifTiffHandler(metadata, rootClass);
+                Cr3Directory container = box.root().get(Cr3Directory.class);
+                FixedRootExifTiffHandler handler = new FixedRootExifTiffHandler(metadata, container, rootClass);
                 try {
                     new TiffReader().processTiff(new ByteArrayReader(payload), handler, 0);
                 } catch (TiffProcessingException e) {
                     box.addError("CR3 TIFF processing failed: " + e.getMessage());
                 } catch (IOException e) {
                     box.addError("CR3 TIFF I/O error: " + e.getMessage());
+                } finally {
+                    if (handler._root != null && container != null)
+                        CanonRoots.of(box, container).add(rootClass, handler._root);
                 }
             }
         }, path);
     }
 
-    /** Pushes a fixed directory class at the TIFF marker instead of {@code ExifIFD0Directory}. */
+    /**
+     * The root directories decoded from the CMT boxes of one Canon UUID box, linked as in Exif:
+     * the Exif SubIFD (CMT2) and GPS (CMT4) roots belong to IFD0 (CMT1), and the Canon makernote
+     * (CMT3) belongs to the Exif SubIFD. A link is made only when exactly one candidate parent was
+     * decoded in the same UUID box; otherwise the root belongs to the {@link Cr3Directory}. Links are
+     * recomputed after each CMT box, so the result does not depend on the order of the boxes.
+     */
+    private static final class CanonRoots
+    {
+        private final Cr3Directory _container;
+        private final List<Directory> _ifd0 = new ArrayList<Directory>();
+        private final List<Directory> _exif = new ArrayList<Directory>();
+        private final List<Directory> _makernote = new ArrayList<Directory>();
+        private final List<Directory> _gps = new ArrayList<Directory>();
+
+        private CanonRoots(@NotNull Cr3Directory container)
+        {
+            _container = container;
+        }
+
+        @NotNull
+        static CanonRoots of(@NotNull IsoBoxContext box, @NotNull Cr3Directory container)
+        {
+            IsoBoxContext uuid = box.parent();
+            CanonRoots roots = uuid.get(CanonRoots.class);
+            if (roots == null) {
+                roots = new CanonRoots(container);
+                uuid.put(CanonRoots.class, roots);
+            }
+            return roots;
+        }
+
+        void add(@Nullable Class<? extends Directory> rootClass, @NotNull Directory root)
+        {
+            if (rootClass == null)
+                _ifd0.add(root);
+            else if (rootClass == ExifSubIFDDirectory.class)
+                _exif.add(root);
+            else if (rootClass == CanonMakernoteDirectory.class)
+                _makernote.add(root);
+            else
+                _gps.add(root);
+
+            Directory ifd0 = _ifd0.size() == 1 ? _ifd0.get(0) : _container;
+            for (Directory child : _exif)
+                child.setParent(ifd0);
+            for (Directory child : _gps)
+                child.setParent(ifd0);
+            Directory exif = _exif.size() == 1 ? _exif.get(0) : _container;
+            for (Directory child : _makernote)
+                child.setParent(exif);
+        }
+    }
+
+    /**
+     * Records the root directory decoded from one CMT box. When {@code rootClass} is {@code null},
+     * IFD processing starts at {@link ExifIFD0Directory} as usual; otherwise at {@code rootClass}.
+     */
     private static final class FixedRootExifTiffHandler extends ExifTiffHandler
     {
+        @Nullable
         private final Class<? extends Directory> _rootClass;
+        @Nullable
+        private Directory _root;
 
-        FixedRootExifTiffHandler(@NotNull Metadata metadata, @NotNull Class<? extends Directory> rootClass)
+        FixedRootExifTiffHandler(@NotNull Metadata metadata, @Nullable Directory parentDirectory,
+                                 @Nullable Class<? extends Directory> rootClass)
         {
-            super(metadata, null, 0);
+            super(metadata, parentDirectory, 0);
             _rootClass = rootClass;
         }
 
         @Override
         public void setTiffMarker(int marker) throws TiffProcessingException
         {
-            pushDirectory(_rootClass);
+            if (_rootClass == null)
+                super.setTiffMarker(marker);
+            else
+                pushDirectory(_rootClass);
+        }
+
+        @Override
+        protected void pushDirectory(@NotNull Directory directory)
+        {
+            super.pushDirectory(directory);
+            if (_root == null && (_rootClass == null
+                ? directory instanceof ExifIFD0Directory
+                : _rootClass.isInstance(directory)))
+                _root = directory;
         }
     }
 }

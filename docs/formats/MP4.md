@@ -62,6 +62,18 @@ in `trak` gets one `Mp4UuidBoxDirectory`.
 Java dispatches recognized UUID-box payloads to its Exif, IPTC, Photoshop
 image resource, and XMP readers.
 
+## Java directory relationships
+
+Media directories and `Mp4UuidBoxDirectory` instances identify the file's
+`Mp4Directory` as their parent, when the file context has one. Decoded Exif, IPTC,
+Photoshop and XMP payloads inside a UUID retain that UUID directory as their
+parent, preserving any deeper relationships. Separate extractions and sibling
+tracks do not acquire parents from one another.
+
+These links provide logical file-level grouping beneath an aggregate MP4
+directory, not an exact box-containment tree or a directory for every ISO box.
+They do not imply that .NET exposes the same directory types.
+
 ## Track samples (Java only)
 
 `Source/com/drew/imaging/isobmff/IsoSamples.java` locates the samples of the

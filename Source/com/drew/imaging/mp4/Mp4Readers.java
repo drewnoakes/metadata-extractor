@@ -32,6 +32,7 @@ import com.drew.lang.SequentialReader;
 import com.drew.lang.StringUtil;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
+import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.exif.ExifReader;
 import com.drew.metadata.iptc.IptcReader;
@@ -231,6 +232,7 @@ final class Mp4Readers
                 MediaHeader header = box.get(MediaHeader.class);
                 if (header != null)
                     header.apply(media);
+                setParent(media, box);
                 box.metadata().addDirectory(media);
                 box.parent().put(Mp4MediaDirectory.class, media);
             }
@@ -278,6 +280,17 @@ final class Mp4Readers
     private static Mp4Directory directory(@NotNull IsoBoxContext box)
     {
         return box.root().get(Mp4Directory.class);
+    }
+
+    /**
+     * Makes the file's {@link Mp4Directory} the parent of a directory created while reading it. This
+     * groups directories by file, rather than reproducing the box tree.
+     */
+    private static void setParent(@NotNull Directory child, @NotNull IsoBoxContext box)
+    {
+        Mp4Directory parent = directory(box);
+        if (parent != null)
+            child.setParent(parent);
     }
 
     private static void readFileType(@NotNull IsoBoxContext box) throws IOException
@@ -517,6 +530,7 @@ final class Mp4Readers
     {
         Metadata metadata = box.metadata();
         Mp4UuidBoxDirectory directory = new Mp4UuidBoxDirectory();
+        setParent(directory, box);
         metadata.addDirectory(directory);
         byte[] usertype = box.box().usertype;
         byte[] payload = box.payloadBytes();

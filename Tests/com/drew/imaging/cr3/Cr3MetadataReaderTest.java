@@ -28,6 +28,7 @@ import com.drew.lang.SequentialReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.Metadata;
+import com.drew.metadata.Directory;
 import com.drew.metadata.cr3.Cr3Directory;
 import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.exif.ExifSubIFDDirectory;
@@ -102,6 +103,93 @@ public class Cr3MetadataReaderTest
         assertEquals(120, directory.getInt(Cr3Directory.TAG_THUMBNAIL_HEIGHT));
         assertEquals(1620, directory.getInt(Cr3Directory.TAG_PREVIEW_WIDTH));
         assertEquals(1080, directory.getInt(Cr3Directory.TAG_PREVIEW_HEIGHT));
+        assertHierarchy(metadata, 0);
+    }
+
+    @Test
+    public void testAllCmtOrders() throws Exception
+    {
+        for (int a = 1; a <= 4; a++) {
+            for (int b = 1; b <= 4; b++) {
+                for (int c = 1; c <= 4; c++) {
+                    for (int d = 1; d <= 4; d++) {
+                        if (a == b || a == c || a == d || b == c || b == d || c == d)
+                            continue;
+                        Metadata metadata = Cr3MetadataReader.readMetadata(new ByteArrayInputStream(canon(
+                            join(cmt(a), cmt(b), cmt(c), cmt(d)))));
+                        assertFalse(metadata.hasErrors());
+                        assertHierarchy(metadata, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testSeparateUuidAndExtractionContexts() throws Exception
+    {
+        Metadata metadata = new Metadata();
+        byte[] bytes = join(canon(join(cmt(1), cmt(2), cmt(3), cmt(4))),
+            canon(join(cmt(4), cmt(3), cmt(2), cmt(1))));
+        Cr3MetadataReader.extract(new ByteArrayInputStream(bytes), metadata);
+        Cr3MetadataReader.extract(new ByteArrayInputStream(bytes), metadata);
+        assertEquals(18, metadata.getDirectoryCount());
+        for (int i = 0; i < 4; i++)
+            assertHierarchy(metadata, i);
+        List<Cr3Directory> containers = new ArrayList<Cr3Directory>(metadata.getDirectoriesOfType(Cr3Directory.class));
+        List<ExifIFD0Directory> roots = new ArrayList<ExifIFD0Directory>(metadata.getDirectoriesOfType(ExifIFD0Directory.class));
+        assertSame(containers.get(0), roots.get(0).getParent());
+        assertSame(containers.get(0), roots.get(1).getParent());
+        assertSame(containers.get(1), roots.get(2).getParent());
+        assertSame(containers.get(1), roots.get(3).getParent());
+    }
+
+    @Test
+    public void testMissingAndDuplicateParentsFallBackToContainer() throws Exception
+    {
+        for (byte[] payload : new byte[][] {
+            join(cmt(2), cmt(3), cmt(4)),
+            join(cmt(1), cmt(2), cmt(3), cmt(4), cmt(1))
+        }) {
+            Metadata metadata = Cr3MetadataReader.readMetadata(new ByteArrayInputStream(canon(payload)));
+            Cr3Directory container = metadata.getFirstDirectoryOfType(Cr3Directory.class);
+            ExifSubIFDDirectory exif = metadata.getFirstDirectoryOfType(ExifSubIFDDirectory.class);
+            assertSame(container, exif.getParent());
+            assertSame(container, metadata.getFirstDirectoryOfType(GpsDirectory.class).getParent());
+            assertSame(exif, metadata.getFirstDirectoryOfType(CanonMakernoteDirectory.class).getParent());
+        }
+        for (byte[] payload : new byte[][] {join(cmt(1), cmt(3)), join(cmt(1), cmt(2), cmt(3), cmt(2))}) {
+            Metadata metadata = Cr3MetadataReader.readMetadata(new ByteArrayInputStream(canon(payload)));
+            assertSame(metadata.getFirstDirectoryOfType(Cr3Directory.class),
+                metadata.getFirstDirectoryOfType(CanonMakernoteDirectory.class).getParent());
+        }
+    }
+
+    @Test
+    public void testParentsNeverComeFromAnotherUuid() throws Exception
+    {
+        Metadata metadata = Cr3MetadataReader.readMetadata(new ByteArrayInputStream(join(
+            canon(cmt(1)), canon(cmt(2)), canon(cmt(3)), canon(cmt(4)))));
+        Cr3Directory container = metadata.getFirstDirectoryOfType(Cr3Directory.class);
+        for (Directory child : metadata.getDirectories()) {
+            if (child != container)
+                assertSame(container, child.getParent());
+        }
+    }
+
+    @Test
+    public void testNestedTiffRelationshipsAreRetained() throws Exception
+    {
+        byte[] nested = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
+            .put((byte)'I').put((byte)'I').putShort((short)42).putInt(8)
+            .putShort((short)1).putShort((short)0x8769).putShort((short)4)
+            .putInt(1).putInt(26).putInt(0).putShort((short)0).putInt(0).array();
+        Metadata metadata = Cr3MetadataReader.readMetadata(new ByteArrayInputStream(canon(
+            join(box("CMT1", nested), cmt(2), cmt(3), cmt(4)))));
+        List<ExifSubIFDDirectory> exifs = new ArrayList<ExifSubIFDDirectory>(metadata.getDirectoriesOfType(ExifSubIFDDirectory.class));
+        assertEquals(2, exifs.size());
+        assertSame(metadata.getFirstDirectoryOfType(ExifIFD0Directory.class), exifs.get(0).getParent());
+        assertSame(exifs.get(1), metadata.getFirstDirectoryOfType(CanonMakernoteDirectory.class).getParent());
     }
 
     @Test
@@ -119,6 +207,28 @@ public class Cr3MetadataReaderTest
         XmpDirectory directory = metadata.getFirstDirectoryOfType(XmpDirectory.class);
         assertNotNull(directory);
         assertEquals("3", directory.getXmpProperties().get("xmp:Rating"));
+        assertSame(metadata.getFirstDirectoryOfType(Cr3Directory.class), directory.getParent());
+    }
+
+    private static void assertHierarchy(Metadata metadata, int index)
+    {
+        List<ExifIFD0Directory> ifd0s = new ArrayList<ExifIFD0Directory>(metadata.getDirectoriesOfType(ExifIFD0Directory.class));
+        List<ExifSubIFDDirectory> exifs = new ArrayList<ExifSubIFDDirectory>(metadata.getDirectoriesOfType(ExifSubIFDDirectory.class));
+        List<CanonMakernoteDirectory> makers = new ArrayList<CanonMakernoteDirectory>(metadata.getDirectoriesOfType(CanonMakernoteDirectory.class));
+        List<GpsDirectory> gps = new ArrayList<GpsDirectory>(metadata.getDirectoriesOfType(GpsDirectory.class));
+        assertSame(ifd0s.get(index), exifs.get(index).getParent());
+        assertSame(ifd0s.get(index), gps.get(index).getParent());
+        assertSame(exifs.get(index), makers.get(index).getParent());
+    }
+
+    private static byte[] cmt(int index) throws IOException
+    {
+        return box("CMT" + index, tiff(0x1234, index));
+    }
+
+    private static byte[] canon(byte[] payload) throws IOException
+    {
+        return box("moov", box("uuid", join(Cr3Readers.USERTYPE_CANON_MAIN, payload)));
     }
 
     @Test
