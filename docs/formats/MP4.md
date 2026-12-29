@@ -87,7 +87,13 @@ composition offset (`ctts`, or the offset in a track run), with the track's edit
 list (`edts/elst`) applied: an empty edit at the start delays the samples, an
 edit that starts inside the media advances them, and a sample that no edit
 presents has the presentation time -1. Segment durations are converted from the
-movie's time scale (`mvhd`) to the track's.
+movie's time scale (`mvhd`) to the track's exactly: an edit holds the media
+times that lie less than its duration after its media time, and its samples
+follow the summed durations of the edits before it, rounded down once. When
+several edits hold a sample, the first in the list presents it. The list is
+resolved once per track, so a sample finds its edit without walking the list. A
+composition or presentation time that does not fit a signed 64-bit number is
+-1 as well.
 
 Known limits:
 
