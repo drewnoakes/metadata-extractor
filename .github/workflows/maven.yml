@@ -27,4 +27,4 @@ jobs:
         distribution: temurin
         cache: maven
     - name: Build with Maven
-      run: mvn -B package -Dgpg.skip=true -Drevision=0.0.0-SNAPSHOT --file pom.xml
+      run: mvn -B package -Drevision=0.0.0-SNAPSHOT --file pom.xml
