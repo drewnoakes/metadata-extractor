@@ -1,0 +1,186 @@
+/*
+ * Copyright 2002-2019 Drew Noakes and contributors
+ *
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ *
+ * More information about this project is available at:
+ *
+ *    https://github.com/drewnoakes/metadata-extractor
+ */
+package com.drew.imaging.mp4;
+
+import com.drew.metadata.Metadata;
+import com.drew.metadata.mp4.media.Mp4MediaDirectory;
+import com.drew.metadata.mp4.media.Mp4SoundDirectory;
+import com.drew.metadata.mp4.media.Mp4VideoDirectory;
+import org.junit.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class Mp4SampleEntryTest
+{
+    /** An ES_Descriptor (3) with a DecoderConfigDescriptor (4): buffer size, maximum and average bitrate. */
+    private static final byte[] ESDS = box("esds", int32(0),
+        new byte[] {0x03, 23}, int16(1), new byte[] {0},
+        new byte[] {0x04, 15, 0x40, 0x15}, new byte[] {0, 0x18, 0}, int32(192000), int32(128000),
+        new byte[] {0x05, 2, 0x12, 0x10});
+
+    @Test
+    public void testBitratesOfSoundAndVideo() throws Exception
+    {
+        byte[] video = box("avc1", new byte[78], box("btrt", int32(0), int32(5000000), int32(3500000)));
+        Metadata metadata = read(box("moov", trak("soun", soundEntry("mp4a", 0, ESDS)), trak("vide", video)));
+
+        Mp4SoundDirectory sound = metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class);
+        assertEquals(192000, sound.getLong(Mp4SoundDirectory.TAG_MAX_BITRATE));
+        assertEquals(128000, sound.getLong(Mp4SoundDirectory.TAG_AVERAGE_BITRATE));
+        assertFalse(sound.containsTag(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+
+        Mp4VideoDirectory videoDirectory = metadata.getFirstDirectoryOfType(Mp4VideoDirectory.class);
+        assertEquals(5000000, videoDirectory.getLong(Mp4VideoDirectory.TAG_MAX_BITRATE));
+        assertEquals(3500000, videoDirectory.getLong(Mp4VideoDirectory.TAG_AVERAGE_BITRATE));
+        assertFalse(videoDirectory.containsTag(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+        assertFalse(metadata.hasErrors());
+    }
+
+    @Test
+    public void testBitratesOfASoundDescriptionWithWave() throws Exception
+    {
+        // QuickTime's sound description of version 1 has 16 more bytes and nests 'esds' in 'wave'
+        byte[] entry = soundEntry("mp4a", 1, new byte[16], box("wave", box("frma", ascii("mp4a")), ESDS));
+        Metadata metadata = read(box("moov", trak("soun", entry)));
+        Mp4SoundDirectory sound = metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class);
+        assertEquals(192000, sound.getLong(Mp4SoundDirectory.TAG_MAX_BITRATE));
+        assertEquals(128000, sound.getLong(Mp4SoundDirectory.TAG_AVERAGE_BITRATE));
+        assertFalse(sound.containsTag(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+        assertFalse(metadata.hasErrors());
+    }
+
+    @Test
+    public void testUnknownBitratesAreLeftOut() throws Exception
+    {
+        byte[] video = box("avc1", new byte[78], box("btrt", int32(0), int32(0), int32(3500000)));
+        Mp4VideoDirectory directory = read(box("moov", trak("vide", video))).getFirstDirectoryOfType(Mp4VideoDirectory.class);
+        assertFalse(directory.containsTag(Mp4VideoDirectory.TAG_MAX_BITRATE));
+        assertEquals(3500000, directory.getLong(Mp4VideoDirectory.TAG_AVERAGE_BITRATE));
+    }
+
+    @Test
+    public void testProtectedEntryGivesTheOriginalFormatAndTheScheme() throws Exception
+    {
+        byte[] sinf = box("sinf", box("frma", ascii("avc1")), box("schm", int32(0), ascii("cenc"), int32(0x10000)));
+        Metadata metadata = read(box("moov", trak("vide", box("encv", new byte[78], sinf))));
+        Mp4VideoDirectory directory = metadata.getFirstDirectoryOfType(Mp4VideoDirectory.class);
+        assertEquals("avc1", directory.getString(Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW));
+        assertEquals("cenc", directory.getString(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+        assertFalse(metadata.hasErrors());
+    }
+
+    @Test
+    public void testProtectedEntryWithoutSchemeInformationIsItsOwnScheme() throws Exception
+    {
+        Metadata metadata = read(box("moov", trak("soun", soundEntry("drms", 0))));
+        Mp4SoundDirectory directory = metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class);
+        assertEquals("drms", directory.getString(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+        assertEquals("drms", directory.getString(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW));
+        assertFalse(metadata.hasErrors());
+    }
+
+    @Test
+    public void testOriginalFormatOfAnUnprotectedEntryIsIgnored() throws Exception
+    {
+        byte[] sinf = box("sinf", box("frma", ascii("hvc1")));
+        Mp4VideoDirectory directory = read(box("moov", trak("vide", box("avc1", new byte[78], sinf)))).getFirstDirectoryOfType(Mp4VideoDirectory.class);
+        assertEquals("avc1", directory.getString(Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW));
+        assertFalse(directory.containsTag(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+    }
+
+    @Test
+    public void testOnlyTheFirstSampleEntryIsRead() throws Exception
+    {
+        byte[] first = box("avc1", new byte[78]);
+        byte[] second = box("encv", new byte[78], box("btrt", int32(0), int32(5000000), int32(3500000)),
+            box("sinf", box("frma", ascii("hvc1")), box("schm", int32(0), ascii("cenc"), int32(0x10000))));
+        Metadata metadata = read(box("moov", trak("vide", first, second)));
+        Mp4VideoDirectory directory = metadata.getFirstDirectoryOfType(Mp4VideoDirectory.class);
+        assertEquals("avc1", directory.getString(Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW));
+        assertFalse(directory.containsTag(Mp4VideoDirectory.TAG_MAX_BITRATE));
+        assertFalse(directory.containsTag(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+        assertFalse(metadata.hasErrors());
+    }
+
+    @Test
+    public void testDecoderConfigurationThatEndsEarlyIsReported() throws Exception
+    {
+        // the ES_Descriptor announces a URL of 200 bytes that the box does not hold
+        byte[] esds = box("esds", int32(0), new byte[] {0x03, 23}, int16(1), new byte[] {0x40, (byte) 200}, new byte[20]);
+        Metadata metadata = read(box("moov", trak("soun", soundEntry("mp4a", 0, esds))));
+        Mp4SoundDirectory directory = metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class);
+        assertFalse(directory.containsTag(Mp4SoundDirectory.TAG_MAX_BITRATE));
+        assertEquals("mp4a", directory.getString(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW));
+        assertTrue(metadata.hasErrors());
+    }
+
+    private static Metadata read(byte[] file)
+    {
+        return Mp4MetadataReader.readMetadata(new ByteArrayInputStream(file));
+    }
+
+    /** A sound sample entry of {@code version} with two channels of 16 bits, then {@code rest}. */
+    private static byte[] soundEntry(String format, int version, byte[]... rest)
+    {
+        return box(format, new byte[8], int16(version), int16(0), int32(0), int16(2), int16(16), int16(0), int16(0), int32(44100 << 16), join(rest));
+    }
+
+    private static byte[] trak(String handler, byte[]... entries)
+    {
+        byte[] hdlr = box("hdlr", new byte[8], ascii(handler), new byte[13]);
+        byte[] stsd = box("stsd", int32(0), int32(entries.length), join(entries));
+        return box("trak", box("mdia", hdlr, box("minf", box("stbl", stsd))));
+    }
+
+    private static byte[] box(String type, byte[]... payload)
+    {
+        byte[] content = join(payload);
+        return join(int32(8 + content.length), ascii(type), content);
+    }
+
+    private static byte[] int16(int value)
+    {
+        return new byte[] {(byte) (value >> 8), (byte) value};
+    }
+
+    private static byte[] int32(int value)
+    {
+        return new byte[] {(byte) (value >> 24), (byte) (value >> 16), (byte) (value >> 8), (byte) value};
+    }
+
+    private static byte[] ascii(String value)
+    {
+        return value.getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+    private static byte[] join(byte[]... parts)
+    {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (byte[] part : parts)
+            out.write(part, 0, part.length);
+        return out.toByteArray();
+    }
+}

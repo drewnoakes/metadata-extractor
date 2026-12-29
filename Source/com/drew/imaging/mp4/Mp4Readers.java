@@ -25,6 +25,7 @@ import com.drew.imaging.isobmff.IsoBoxReader;
 import com.drew.imaging.isobmff.IsoBoxReaders;
 import com.drew.lang.ByteArrayReader;
 import com.drew.lang.ByteTrie;
+import com.drew.lang.Charsets;
 import com.drew.lang.DateUtil;
 import com.drew.lang.Rational;
 import com.drew.lang.SequentialByteArrayReader;
@@ -258,6 +259,15 @@ final class Mp4Readers
             @Override
             public void read(@NotNull IsoBoxContext box) throws IOException
             {
+                readSampleEntryBox(box);
+            }
+        }, SAMPLE_TABLE + "stsd/*/esds", SAMPLE_TABLE + "stsd/*/wave/esds", SAMPLE_TABLE + "stsd/*/btrt",
+           SAMPLE_TABLE + "stsd/*/sinf/frma", SAMPLE_TABLE + "stsd/*/sinf/schm"),
+        on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
                 readTimeToSample(box.payload(), box.get(Mp4MediaDirectory.class), box.get(MediaHeader.class));
             }
         }, SAMPLE_TABLE + "stts"),
@@ -403,6 +413,8 @@ final class Mp4Readers
         reader.skip(12);
         String format = reader.getString(4);
         reader.skip(8);
+        if (PROTECTED_FORMATS.contains(format))
+            media.setString(Mp4MediaDirectory.TAG_PROTECTION_SCHEME, format);
         if (media instanceof Mp4SoundDirectory) {
             // ISO/IED 14496-12:2015 pg.161
             reader.skip(8);
@@ -432,6 +444,108 @@ final class Mp4Readers
         media.setInt(Mp4VideoDirectory.TAG_DEPTH, depth);
         media.setDouble(Mp4VideoDirectory.TAG_HORIZONTAL_RESOLUTION, fixedPoint(horizontalResolution));
         media.setDouble(Mp4VideoDirectory.TAG_VERTICAL_RESOLUTION, fixedPoint(verticalResolution));
+    }
+
+    /** Sample entry types of protected tracks, whose original format is in {@code sinf/frma}. */
+    private static final List<String> PROTECTED_FORMATS = Arrays.asList("drms", "drmi", "enca", "encv", "enct", "encs");
+
+    /**
+     * The boxes inside the first sound or video sample entry that say more about the stream:
+     * the bitrates of {@code esds} (MPEG-4 audio; QuickTime nests it in {@code wave}) and
+     * {@code btrt}, and for a protected entry the original format in {@code sinf/frma} and the
+     * scheme in {@code sinf/schm}.
+     */
+    private static void readSampleEntryBox(@NotNull IsoBoxContext box) throws IOException
+    {
+        Mp4MediaDirectory media = box.get(Mp4MediaDirectory.class);
+        IsoBoxContext entry = firstSampleEntry(box);
+        if (media == null || entry == null)
+            return;
+        String type = box.box().type;
+        SequentialReader payload = box.payload();
+        if (type.equals("btrt")) {
+            if (!(media instanceof Mp4VideoDirectory))
+                return;
+            payload.skip(4);
+            setBitrates(media, Mp4VideoDirectory.TAG_MAX_BITRATE, Mp4VideoDirectory.TAG_AVERAGE_BITRATE, payload);
+        } else if (type.equals("esds")) {
+            if (media instanceof Mp4SoundDirectory)
+                readDecoderConfiguration(payload, box.box().payloadSize, media);
+        } else if (type.equals("frma")) {
+            String original = payload.getString(4, Charsets.ISO_8859_1);
+            if (!PROTECTED_FORMATS.contains(entry.box().type))
+                return;
+            if (media instanceof Mp4SoundDirectory) {
+                Mp4Dictionary.setLookup(Mp4SoundDirectory.TAG_AUDIO_FORMAT, original, media);
+                media.setString(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW, original);
+            } else if (media instanceof Mp4VideoDirectory) {
+                Mp4Dictionary.setLookup(Mp4VideoDirectory.TAG_COMPRESSION_TYPE, original, media);
+                media.setString(Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW, original);
+            }
+        } else if (type.equals("schm")) {
+            payload.skip(4);
+            media.setString(Mp4MediaDirectory.TAG_PROTECTION_SCHEME, payload.getString(4, Charsets.ISO_8859_1));
+        }
+    }
+
+    /** The sample entry {@code box} lies in, if it is the first of its {@code stsd}, which is the one the track's tags describe. */
+    @Nullable
+    private static IsoBoxContext firstSampleEntry(@NotNull IsoBoxContext box)
+    {
+        for (IsoBoxContext entry = box.parent(); entry != null; entry = entry.parent()) {
+            IsoBoxContext stsd = entry.parent();
+            if (stsd == null || stsd.parent() == null)
+                return null;
+            if (stsd.box().type.equals("stsd"))
+                return entry.box().offset == stsd.box().payloadOffset + 8 ? entry : null;
+        }
+        return null;
+    }
+
+    private static void setBitrates(@NotNull Mp4MediaDirectory media, int maxTag, int averageTag, @NotNull SequentialReader payload) throws IOException
+    {
+        long maxBitrate = payload.getUInt32();
+        long averageBitrate = payload.getUInt32();
+        if (maxBitrate > 0)
+            media.setLong(maxTag, maxBitrate);
+        if (averageBitrate > 0)
+            media.setLong(averageTag, averageBitrate);
+    }
+
+    /**
+     * ISO/IEC 14496-1: the ES_Descriptor (tag 3) of {@code esds} holds a DecoderConfigDescriptor
+     * (tag 4) with the buffer size and the maximum and average bitrates. Descriptor lengths are
+     * 7-bit groups with a continuation bit.
+     */
+    private static void readDecoderConfiguration(@NotNull SequentialReader payload, long size, @NotNull Mp4MediaDirectory sound) throws IOException
+    {
+        if (size != -1 && size < 4 + 2 + 3 + 2 + 13)
+            return;
+        payload.skip(4);
+        if (payload.getUInt8() != 0x03)
+            return;
+        skipDescriptorLength(payload);
+        payload.skip(2);
+        int flags = payload.getUInt8();
+        if ((flags & 0x80) != 0)
+            payload.skip(2);
+        if ((flags & 0x40) != 0)
+            payload.skip(payload.getUInt8());
+        if ((flags & 0x20) != 0)
+            payload.skip(2);
+        if (payload.getUInt8() != 0x04)
+            return;
+        skipDescriptorLength(payload);
+        payload.skip(5);
+        setBitrates(sound, Mp4SoundDirectory.TAG_MAX_BITRATE, Mp4SoundDirectory.TAG_AVERAGE_BITRATE, payload);
+    }
+
+    private static void skipDescriptorLength(@NotNull SequentialReader payload) throws IOException
+    {
+        for (int i = 0; i < 4; i++) {
+            if ((payload.getUInt8() & 0x80) == 0)
+                break;
+        }
     }
 
     private static double fixedPoint(long value)
