@@ -27,6 +27,7 @@ import com.drew.lang.annotations.Nullable;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -43,6 +44,9 @@ import java.util.Set;
  * fragment, and once {@code moov} is read asks the walk for the samples of the tracks a
  * {@link SampleReader} accepts (see {@link IsoBoxContext#requestRange}). Edit lists are not
  * applied.
+ * <p>
+ * A track is read by the format of its first sample description: samples that select another
+ * description of the track are handed over like the rest.
  */
 public final class IsoSamples
 {
@@ -64,9 +68,9 @@ public final class IsoSamples
         @Nullable
         Map<String, long[]> references;
 
-        /** Whether the reader accepted the track when its sample description was read; null before that. */
+        /** The sample readers that accept the track, from when its sample description is read; null before that. */
         @Nullable
-        Boolean wanted;
+        List<SampleReader> readers;
         boolean accepted;
         boolean lost;
         @Nullable
@@ -77,8 +81,6 @@ public final class IsoSamples
         long[] chunkRuns;
         @Nullable
         long[] timeRuns;
-        long defaultSampleDuration;
-        long defaultSampleSize;
         int samples;
         long time;
         /** Whether the track holds more samples than are read; reported at the end of the walk. */
@@ -93,7 +95,10 @@ public final class IsoSamples
             return handlerType;
         }
 
-        /** The format of the first sample description, such as {@code avc1}, {@code tx3g}, {@code mebx} or {@code CTMD}. */
+        /**
+         * The format of the first sample description, such as {@code avc1}, {@code tx3g},
+         * {@code mebx} or {@code CTMD}. Further sample descriptions of the track are not read.
+         */
         @Nullable
         public String getFormat()
         {
@@ -236,6 +241,8 @@ public final class IsoSamples
     {
         final List<Track> all = new ArrayList<Track>();
         final Map<Long, Track> byId = new HashMap<Long, Track>();
+        /** The default sample duration and size of {@code trex}, by track ID. */
+        final Map<Long, long[]> fragmentDefaults = new HashMap<Long, long[]>();
         boolean requested;
     }
 
@@ -265,8 +272,23 @@ public final class IsoSamples
 
     /** The readers for the tracks and fragments of the file; at most {@code maxSamples} samples are read per track. */
     @NotNull
-    public static IsoBoxReader readers(@NotNull final SampleReader reader, final int maxSamples)
+    public static IsoBoxReader readers(@NotNull SampleReader reader, int maxSamples)
     {
+        return readers(Collections.singletonList(reader), maxSamples);
+    }
+
+    /**
+     * The readers for the tracks and fragments of the file, for several sample readers: each
+     * gets the samples of the tracks it accepts, and at most {@code maxSamples} samples are read
+     * per track. Register the result once per walk: the tracks are read once, for all sample
+     * readers together.
+     */
+    @NotNull
+    public static IsoBoxReader readers(@NotNull Iterable<? extends SampleReader> sampleReaders, final int maxSamples)
+    {
+        final List<SampleReader> readers = new ArrayList<SampleReader>();
+        for (SampleReader reader : sampleReaders)
+            readers.add(reader);
         final List<String> paths = Arrays.asList(TRAK + "tkhd", TRAK + "tref/*", TRAK + "mdia/mdhd", TRAK + "mdia/hdlr",
             STBL + "stsd", STBL + "stts", STBL + "stsc", STBL + "stsz", STBL + "stz2", STBL + "stco", STBL + "co64",
             "moov/mvex/trex", "moof/traf/tfhd", "moof/traf/tfdt", "moof/traf/trun");
@@ -282,10 +304,10 @@ public final class IsoSamples
             @Override
             public void readBox(@NotNull IsoBoxContext box) throws IOException
             {
-                Tracks tracks = tracks(box, reader, maxSamples);
+                Tracks tracks = tracks(box, readers, maxSamples);
                 if (TABLES.contains(box.box().type)) {
                     IsoBoxContext trak = box.ancestor("trak");
-                    if (trak == null || Boolean.FALSE.equals(track(trak, tracks).wanted))
+                    if (trak == null || unwanted(track(trak, tracks)))
                         return;
                 }
                 SequentialReader payload = box.payload();
@@ -297,12 +319,9 @@ public final class IsoSamples
                 int flags = payload.getUInt16() << 8 | payload.getUInt8();
                 String type = box.box().type;
                 if (type.equals("trex")) {
-                    Track track = tracks.byId.get(payload.getUInt32());
-                    if (track != null) {
-                        payload.skip(4);
-                        track.defaultSampleDuration = payload.getUInt32();
-                        track.defaultSampleSize = payload.getUInt32();
-                    }
+                    long id = payload.getUInt32();
+                    payload.skip(4);
+                    tracks.fragmentDefaults.put(id, new long[] {payload.getUInt32(), payload.getUInt32()});
                 } else if (type.equals("tfhd")) {
                     readFragmentHeader(box, payload, flags, tracks);
                 } else if (type.equals("tfdt")) {
@@ -315,9 +334,9 @@ public final class IsoSamples
                     }
                     fragment.track.time = version == 1 ? payload.getInt64() : payload.getUInt32();
                 } else if (type.equals("trun")) {
-                    readTrackRun(box, payload, flags, reader, maxSamples);
+                    readTrackRun(box, payload, flags, maxSamples);
                 } else {
-                    readTrackBox(box, payload, version, type, tracks, reader, maxSamples);
+                    readTrackBox(box, payload, version, type, tracks, readers, maxSamples);
                 }
             }
         };
@@ -325,7 +344,7 @@ public final class IsoSamples
 
     /** The tracks of the file, created with the first track box, when the samples are also scheduled for when {@code moov} is read. */
     @NotNull
-    private static Tracks tracks(@NotNull IsoBoxContext box, @NotNull final SampleReader reader, final int maxSamples)
+    private static Tracks tracks(@NotNull IsoBoxContext box, @NotNull final List<SampleReader> readers, final int maxSamples)
     {
         Tracks tracks = box.root().get(Tracks.class);
         if (tracks == null) {
@@ -349,7 +368,7 @@ public final class IsoSamples
                     @Override
                     public void read(@NotNull IsoBoxContext done)
                     {
-                        requestTables(done, created, reader, maxSamples);
+                        requestTables(done, created, readers, maxSamples);
                     }
                 });
             }
@@ -372,6 +391,24 @@ public final class IsoSamples
         return track;
     }
 
+    /** Whether the sample description of {@code track} is read and no sample reader accepted it. */
+    private static boolean unwanted(@NotNull Track track)
+    {
+        return track.readers != null && track.readers.isEmpty();
+    }
+
+    /** Those of {@code readers} that accept {@code track}. */
+    @NotNull
+    private static List<SampleReader> accepting(@NotNull List<SampleReader> readers, @NotNull Track track)
+    {
+        List<SampleReader> accepting = new ArrayList<SampleReader>(1);
+        for (SampleReader reader : readers) {
+            if (reader.accepts(track))
+                accepting.add(reader);
+        }
+        return accepting;
+    }
+
     /** A {@code tref} entry: the IDs of the tracks this one refers to, by reference type. */
     private static void readReference(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, @NotNull Tracks tracks,
                                       int maxSamples) throws IOException
@@ -390,7 +427,7 @@ public final class IsoSamples
     }
 
     private static void readTrackBox(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, int version, @NotNull String type,
-                                     @NotNull Tracks tracks, @NotNull SampleReader reader, int maxSamples) throws IOException
+                                     @NotNull Tracks tracks, @NotNull List<SampleReader> readers, int maxSamples) throws IOException
     {
         IsoBoxContext trak = box.ancestor("trak");
         if (trak == null)
@@ -413,8 +450,8 @@ public final class IsoSamples
                 payload.skip(4);
                 track.format = payload.getString(4);
             }
-            track.wanted = reader.accepts(track);
-        } else if (!Boolean.FALSE.equals(track.wanted)) {
+            track.readers = accepting(readers, track);
+        } else if (!unwanted(track)) {
             readTable(box, payload, type, track, maxSamples);
         }
     }
@@ -493,7 +530,7 @@ public final class IsoSamples
     }
 
     /** Once {@code moov} is read: decides on each track and asks for the samples its tables locate. */
-    private static void requestTables(@NotNull IsoBoxContext moov, @NotNull Tracks tracks, @NotNull SampleReader reader, int maxSamples)
+    private static void requestTables(@NotNull IsoBoxContext moov, @NotNull Tracks tracks, @NotNull List<SampleReader> readers, int maxSamples)
     {
         if (tracks.requested)
             return;
@@ -513,9 +550,10 @@ public final class IsoSamples
             }
         }
         for (Track track : tracks.all) {
-            track.accepted = !Boolean.FALSE.equals(track.wanted) && reader.accepts(track);
+            track.readers = accepting(track.readers == null ? readers : track.readers, track);
+            track.accepted = !track.readers.isEmpty();
             if (track.accepted) {
-                requestTable(moov, track, reader);
+                requestTable(moov, track);
                 SampleSizes sizes = track.sampleSizes;
                 if (sizes != null && sizes.present > maxSamples)
                     track.capped = true;
@@ -528,7 +566,7 @@ public final class IsoSamples
     }
 
     /** Asks for the samples the sample tables of {@code track} locate, in order. */
-    private static void requestTable(@NotNull IsoBoxContext box, @NotNull Track track, @NotNull SampleReader reader)
+    private static void requestTable(@NotNull IsoBoxContext box, @NotNull Track track)
     {
         long[] offsets = track.chunkOffsets;
         SampleSizes sizes = track.sampleSizes;
@@ -558,7 +596,7 @@ public final class IsoSamples
                     if (timeLeft > 0)
                         timeLeft--;
                     long size = sizes.get(track.samples);
-                    request(box, track, new Sample(track.samples++, track.time, duration, offset, size), reader);
+                    request(box, track, new Sample(track.samples++, track.time, duration, offset, size));
                     track.time += duration;
                     offset += size;
                 }
@@ -595,7 +633,9 @@ public final class IsoSamples
             movie.located = false;
             throw new IOException("No track ID");
         }
-        Track known = tracks.byId.get(payload.getUInt32());
+        long id = payload.getUInt32();
+        Track known = tracks.byId.get(id);
+        long[] defaults = tracks.fragmentDefaults.get(id);
         Track track = known != null && known.accepted && !known.lost ? known : null;
         if (remaining(box) < fields) {
             movie.located = false;
@@ -616,8 +656,8 @@ public final class IsoSamples
         }
         if ((flags & 0x02) != 0)
             payload.skip(4);
-        fragment.defaultSampleDuration = (flags & 0x08) != 0 ? payload.getUInt32() : known == null ? 0 : known.defaultSampleDuration;
-        fragment.defaultSampleSize = (flags & 0x10) != 0 ? payload.getUInt32() : known == null ? 0 : known.defaultSampleSize;
+        fragment.defaultSampleDuration = (flags & 0x08) != 0 ? payload.getUInt32() : defaults == null ? 0 : defaults[0];
+        fragment.defaultSampleSize = (flags & 0x10) != 0 ? payload.getUInt32() : defaults == null ? 0 : defaults[1];
         fragment.next = fragment.base;
         movie.located = fragment.located;
         movie.nextDataOffset = fragment.base;
@@ -630,7 +670,7 @@ public final class IsoSamples
     }
 
     private static void readTrackRun(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, int flags,
-                                     @NotNull SampleReader reader, int maxSamples) throws IOException
+                                     int maxSamples) throws IOException
     {
         IsoBoxContext traf = box.parent();
         IsoBoxContext moof = box.ancestor("moof");
@@ -645,15 +685,13 @@ public final class IsoSamples
             return;
         }
         Track track = fragment.track;
+        if (remaining(box) < 4)
+            throw unplaced(movie, fragment, "No sample count");
         long count = payload.getUInt32();
         int width = 4 * Integer.bitCount(flags & 0xF00);
         long fields = ((flags & 0x01) != 0 ? 4 : 0) + ((flags & 0x04) != 0 ? 4 : 0);
-        if (remaining(box) < fields || (width > 0 && (remaining(box) - fields) / width < count)) {
-            movie.located = false;
-            if (track != null)
-                track.lost = true;
-            throw new IOException("Shorter than its sample count declares");
-        }
+        if (remaining(box) < fields || (width > 0 && (remaining(box) - fields) / width < count))
+            throw unplaced(movie, fragment, "Shorter than its sample count declares");
         long offset = (flags & 0x01) != 0 ? fragment.base + payload.getInt32() : fragment.next;
         if ((flags & 0x04) != 0)
             payload.skip(4);
@@ -668,8 +706,10 @@ public final class IsoSamples
             if ((flags & 0x800) != 0)
                 payload.skip(4);
             if (track != null && !track.lost && track.samples < maxSamples) {
-                request(box, track, new Sample(track.samples++, track.time, duration, offset, size), reader);
+                request(box, track, new Sample(track.samples++, track.time, duration, offset, size));
                 track.time += duration;
+            } else if (track != null && !track.lost) {
+                track.capped = true;
             }
             offset += size;
         }
@@ -685,17 +725,31 @@ public final class IsoSamples
         movie.located = fragment.located;
     }
 
-    private static void request(@NotNull IsoBoxContext box, @NotNull final Track track, @NotNull final Sample sample,
-                                @NotNull final SampleReader reader)
+    /** A run that cannot be read: the data of what follows it in the {@code moof} cannot be placed, and its track is lost. */
+    @NotNull
+    private static IOException unplaced(@NotNull Movie movie, @NotNull Fragment fragment, @NotNull String message)
     {
-        box.requestRange(sample.getOffset(), sample.getSize(), new IsoBoxContext.RangeReader()
-        {
-            @Override
-            public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader bytes) throws IOException
+        movie.located = false;
+        fragment.located = false;
+        if (fragment.track != null)
+            fragment.track.lost = true;
+        return new IOException(message);
+    }
+
+    private static void request(@NotNull IsoBoxContext box, @NotNull final Track track, @NotNull final Sample sample)
+    {
+        if (track.readers == null)
+            return;
+        for (final SampleReader reader : track.readers) {
+            box.requestRange(sample.getOffset(), sample.getSize(), new IsoBoxContext.RangeReader()
             {
-                if (!track.lost)
-                    reader.readSample(data.root(), track, sample, bytes);
-            }
-        });
+                @Override
+                public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader bytes) throws IOException
+                {
+                    if (!track.lost)
+                        reader.readSample(data.root(), track, sample, bytes);
+                }
+            });
+        }
     }
 }

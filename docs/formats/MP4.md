@@ -20,6 +20,22 @@ particular metadata feature is missing. Supported tags, media properties, box
 boundary handling, and resource limits must be compared individually.
 No exhaustive MP4 feature-parity check is implied by this documentation migration.
 
+## Track samples (Java only)
+
+`Source/com/drew/imaging/isobmff/IsoSamples.java` locates the samples of the
+tracks a sample reader accepts, from the sample tables (`stsc`, `stsz`/`stz2`,
+`stco`/`co64`, `stts`) and from the track runs of fragmented files. .NET has no
+equivalent yet.
+
+Known limits:
+
+- A track is identified by the format of its first sample description. The
+  sample description index of `stsc`, `tfhd` and `trex` is not read, so samples
+  that select another description of the track are handed over like the rest.
+- Edit lists are not applied.
+- The number of samples read per track is capped by the caller; a capped track
+  is reported as an error.
+
 ## References
 
 - ISO/IEC 14496-12:2015, as cited by the original Java package documentation:

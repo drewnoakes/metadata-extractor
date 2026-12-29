@@ -87,6 +87,10 @@ final class Ranges
     @NotNull
     List<Range> takeAll()
     {
-        return take(Long.MIN_VALUE, Long.MAX_VALUE);
+        List<Range> taken = new ArrayList<Range>();
+        for (List<Range> ranges : _pending.values())
+            taken.addAll(ranges);
+        _pending.clear();
+        return taken;
     }
 }

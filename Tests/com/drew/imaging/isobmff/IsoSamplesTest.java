@@ -36,6 +36,7 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class IsoSamplesTest
@@ -291,6 +292,103 @@ public class IsoSamplesTest
         List<String> errors = new ArrayList<String>();
         read(file, new TextRecorder(), errors);
         assertEquals(Collections.singletonList("Track fragment without a 'tfhd' before its runs; its data cannot be placed"), errors);
+    }
+
+    @Test
+    public void testFragmentDefaultsBeforeTheirTrackAreKept() throws Exception
+    {
+        byte[] moov = box("moov", box("mvex", box("trex", new byte[4], int32(2), int32(1), int32(1000), int32(2), int32(0))), textTrak(2, null));
+        byte[] probe = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)), box("trun", new byte[] {0, 0, 0, 1}, int32(1), int32(0))));
+        byte[] file = join(moov, moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)),
+            box("trun", new byte[] {0, 0, 0, 1}, int32(1), int32(probe.length + 8)))), box("mdat", ascii("hi")));
+        TextRecorder recorder = new TextRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(file, recorder, errors);
+        assertEquals(Collections.singletonList("2:0@0+1000=hi"), recorder.samples);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testRunWithoutSampleCountUnplacesWhatFollows() throws Exception
+    {
+        assertUnplaced(box("trun", new byte[4]));
+    }
+
+    @Test
+    public void testRunShorterThanItsSampleCountUnplacesWhatFollows() throws Exception
+    {
+        // explicit sizes for five samples that are not there, then a run that would place the next fragment again
+        assertUnplaced(box("trun", new byte[] {0, 0, 2, 0}, int32(5)), box("trun", new byte[4], int32(1)));
+    }
+
+    /** Track 1, which no reader accepts, has damaged {@code runs}; the fragment of track 2 after it has no base of its own. */
+    private static void assertUnplaced(byte[]... runs) throws Exception
+    {
+        byte[] moov = box("moov", box("trak", box("tkhd", new byte[12], int32(1), new byte[4])), textTrak(2, null),
+            box("mvex", box("trex", new byte[4], int32(1), int32(1), int32(1), int32(2), int32(0)),
+                box("trex", new byte[4], int32(2), int32(1), int32(1000), int32(2), int32(0))));
+        byte[] damaged = moof(join(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(1)), join(runs)),
+            box("traf", box("tfhd", new byte[4], int32(2)), box("trun", new byte[4], int32(1)))));
+        TextRecorder recorder = new TextRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(join(moov, damaged, box("mdat", ascii("xx"))), recorder, errors);
+        assertTrue(recorder.samples.toString(), recorder.samples.isEmpty());
+        assertTrue(errors.toString(), errors.toString().contains("follows a damaged track fragment"));
+        assertFalse(errors.toString(), errors.toString().contains("not read"));
+    }
+
+    @Test
+    public void testCappedRunsWithSampleFieldsAreReported() throws Exception
+    {
+        byte[] moov = box("moov", textTrak(2, null));
+        byte[] probe = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)),
+            box("trun", new byte[] {0, 0, 2, 1}, int32(3), int32(0), int32(1), int32(1), int32(1))));
+        byte[] file = join(moov, moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)),
+            box("trun", new byte[] {0, 0, 2, 1}, int32(3), int32(probe.length + 8), int32(1), int32(1), int32(1)))), box("mdat", ascii("abc")));
+        TextRecorder recorder = new TextRecorder();
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(IsoSamples.readers(recorder, 2)))
+            .read(new IsoBoxIterator(new ByteArrayInputStream(file)), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Arrays.asList("2:0@0+0=a", "2:1@0+0=b"), recorder.samples);
+        assertEquals(Collections.singletonList("Track 2 has more than 2 samples; the rest are not read"), errors);
+    }
+
+    @Test
+    public void testSampleAtTheLargestOffsetIsReportedAsNotRead() throws Exception
+    {
+        byte[] stsc = box("stsc", new byte[4], int32(1), int32(1), int32(1), int32(1));
+        byte[] stsz = box("stsz", new byte[4], int32(2), int32(1));
+        byte[] co64 = box("co64", new byte[4], int32(1), int64(Long.MAX_VALUE));
+        byte[] file = join(box("moov", textTrak(3, null, stsc, stsz, co64)), box("mdat", ascii("xx")));
+        TextRecorder recorder = new TextRecorder();
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(IsoSamples.readers(recorder, 100)))
+            .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertTrue(recorder.samples.isEmpty());
+        assertEquals(1, errors.size());
+        assertTrue(errors.toString(), errors.get(0).startsWith("1 range of data (2 bytes, from input offset " + Long.MAX_VALUE + ") not read"));
+    }
+
+    @Test
+    public void testSeveralSampleReadersEachGetTheirTracks() throws Exception
+    {
+        byte[] stts = box("stts", new byte[4], int32(1), int32(1), int32(1000));
+        byte[] one = box("stsc", new byte[4], int32(1), int32(1), int32(1), int32(1));
+        byte[] two = box("stsz", new byte[4], int32(2), int32(1));
+        byte[] probe = box("moov", trak("meta", "mebx", stsc(), stsz(), stco(0, 0)), textTrak(4, null, stts, one, two, stco(0)));
+        int data = probe.length + 8;
+        byte[] file = join(box("moov", trak("meta", "mebx", stsc(), stsz(), stco(data, data + 9)), textTrak(4, null, stts, one, two, stco(data + 10))),
+            box("mdat", ascii("aabbbXXXXcsu")));
+        Recorder first = new Recorder();
+        Recorder second = new Recorder();
+        TextRecorder text = new TextRecorder();
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(IsoSamples.readers(Arrays.asList(first, second, text), 100)))
+            .read(new IsoBoxIterator(new ByteArrayInputStream(file)), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Arrays.asList("0:0=aa", "0:1=bbb", "0:2=c"), first.samples);
+        assertEquals(first.samples, second.samples);
+        assertEquals(Collections.singletonList("4:0@0+1000=su"), text.samples);
+        assertTrue(errors.toString(), errors.isEmpty());
     }
 
     private static byte[] moof(byte[] trafs)
