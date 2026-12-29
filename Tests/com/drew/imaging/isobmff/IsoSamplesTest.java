@@ -405,6 +405,143 @@ public class IsoSamplesTest
         assertTrue(errors.toString(), errors.isEmpty());
     }
 
+    /** Reads the text tracks, with each sample's decoding and presentation time. */
+    private static final class TimeRecorder implements IsoSamples.SampleReader
+    {
+        final List<String> samples = new ArrayList<String>();
+
+        @Override
+        public boolean accepts(@NotNull IsoSamples.Track track)
+        {
+            return "tx3g".equals(track.getFormat());
+        }
+
+        @Override
+        public void readSample(@NotNull IsoBoxContext file, @NotNull IsoSamples.Track track, @NotNull IsoSamples.Sample sample, @NotNull SequentialReader data) throws IOException
+        {
+            samples.add(sample.getTime() + "->" + sample.getPresentationTime() + "=" + data.getString((int) sample.getSize()));
+        }
+    }
+
+    private static byte[] mvhd(int timescale)
+    {
+        return box("mvhd", new byte[4], int32(0), int32(0), int32(timescale), int32(0));
+    }
+
+    @Test
+    public void testPresentationTimeFollowsTheEditList() throws Exception
+    {
+        IsoSamples.Track track = new IsoSamples.Track();
+        track.timescale = 600;
+        // no edit list: presented as decoded
+        assertEquals(42, IsoSamples.presentationTime(track, 600, 42));
+        // an empty edit of 880 movie ticks, then one tick of the media from its start
+        track.edits = new long[] {880, -1, 1, 0};
+        assertEquals(880, IsoSamples.presentationTime(track, 600, 0));
+        assertEquals(-1, IsoSamples.presentationTime(track, 600, 1));
+        // the movie's time scale differs from the track's: 880 ticks of 1000 a second are 528 of 600
+        assertEquals(528, IsoSamples.presentationTime(track, 1000, 0));
+        // an edit starting inside the media advances the samples after it; those before it are not presented
+        track.edits = new long[] {0, 300};
+        assertEquals(-1, IsoSamples.presentationTime(track, 600, 100));
+        assertEquals(50, IsoSamples.presentationTime(track, 600, 350));
+        // a segment duration of 0 runs to the end
+        track.edits = new long[] {100, 0, 0, 100};
+        assertEquals(99, IsoSamples.presentationTime(track, 600, 99));
+        assertEquals(100 + 5000, IsoSamples.presentationTime(track, 600, 5100));
+    }
+
+    @Test
+    public void testEditListsWithValuesOutOfRangePresentNothing() throws Exception
+    {
+        IsoSamples.Track track = new IsoSamples.Track();
+        track.timescale = 600;
+        // a segment duration that does not fit a signed 64-bit number
+        track.edits = new long[] {-5, -1, 0, 0};
+        assertEquals(-1, IsoSamples.presentationTime(track, 600, 0));
+        // edits that add up past the largest time
+        track.edits = new long[] {Long.MAX_VALUE, -1, Long.MAX_VALUE, -1, 0, 0};
+        assertEquals(-1, IsoSamples.presentationTime(track, 600, 0));
+        // a sample whose distance into its edit passes the largest time
+        track.edits = new long[] {10, -1, 0, 0};
+        assertEquals(-1, IsoSamples.presentationTime(track, 600, Long.MAX_VALUE));
+        // a time scale that takes the duration past the largest time
+        track.timescale = Integer.MAX_VALUE;
+        track.edits = new long[] {Long.MAX_VALUE / 2, -1, 0, 0};
+        assertEquals(-1, IsoSamples.presentationTime(track, 1, 0));
+    }
+
+    @Test
+    public void testSamplesCarryTheirPresentationTime() throws Exception
+    {
+        // the movie at 500 ticks a second, the track at 1000; an empty edit of 150 movie ticks before the media: 300 track ticks
+        byte[] elst = box("elst", new byte[4], int32(2), int32(150), int32(-1), int32(0x10000), int32(0), int32(0), int32(0x10000));
+        byte[] stts = box("stts", new byte[4], int32(1), int32(2), int32(10));
+        // composition offsets of version 1: the first sample is presented 5 ticks after decoding, the second 2 before
+        byte[] ctts = box("ctts", new byte[] {1, 0, 0, 0}, int32(2), int32(1), int32(5), int32(1), int32(-2));
+        byte[] stsc = box("stsc", new byte[4], int32(1), int32(1), int32(2), int32(1));
+        byte[] stsz = box("stsz", new byte[4], int32(0), int32(2), int32(2), int32(3));
+        byte[] probe = box("moov", mvhd(500), textTrak(1, box("edts", elst), stts, ctts, stsc, stsz, stco(0)));
+        byte[] moov = box("moov", mvhd(500), textTrak(1, box("edts", elst), stts, ctts, stsc, stsz, stco(probe.length + 8)));
+        TimeRecorder recorder = new TimeRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(join(moov, box("mdat", ascii("aabbb"))), recorder, errors);
+        assertEquals(Arrays.asList("0->305=aa", "10->308=bbb"), recorder.samples);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testSamplesWithoutEditListOrOffsetsArePresentedAsDecoded() throws Exception
+    {
+        byte[] stts = box("stts", new byte[4], int32(1), int32(2), int32(10));
+        byte[] stsc = box("stsc", new byte[4], int32(1), int32(1), int32(2), int32(1));
+        byte[] stsz = box("stsz", new byte[4], int32(0), int32(2), int32(2), int32(3));
+        // an edit list without entries is no edit list
+        byte[] elst = box("elst", new byte[4], int32(0));
+        byte[] probe = box("moov", mvhd(500), textTrak(1, box("edts", elst), stts, stsc, stsz, stco(0)));
+        byte[] moov = box("moov", mvhd(500), textTrak(1, box("edts", elst), stts, stsc, stsz, stco(probe.length + 8)));
+        TimeRecorder recorder = new TimeRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(join(moov, box("mdat", ascii("aabbb"))), recorder, errors);
+        assertEquals(Arrays.asList("0->0=aa", "10->10=bbb"), recorder.samples);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testSamplesOfTrackRunsCarryTheirPresentationTime() throws Exception
+    {
+        // an edit list of version 1 that starts 4 ticks into the media and runs to the end, as fragmented files have it
+        byte[] elst = box("elst", new byte[] {1, 0, 0, 0}, int32(1), int64(0), int64(4), int32(0x10000));
+        byte[] moov = box("moov", mvhd(1000), textTrak(2, box("edts", elst)),
+            box("mvex", box("trex", new byte[4], int32(2), int32(1), int32(10), int32(1), int32(0))));
+        // a run of version 1 with a data offset and signed composition offsets: 4, -2 and 14
+        byte[] probe = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)),
+            box("trun", new byte[] {1, 0, 8, 1}, int32(3), int32(0), int32(4), int32(-2), int32(14))));
+        byte[] fragment = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)),
+            box("trun", new byte[] {1, 0, 8, 1}, int32(3), int32(probe.length + 8), int32(4), int32(-2), int32(14))));
+        TimeRecorder recorder = new TimeRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(join(moov, fragment, box("mdat", ascii("abc"))), recorder, errors);
+        // composed at 4, 8 and 34: the second lies in the edit too, 4 ticks in
+        assertEquals(Arrays.asList("0->0=a", "10->4=b", "20->30=c"), recorder.samples);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testUnsignedCompositionOffsetsOfVersion0() throws Exception
+    {
+        byte[] moov = box("moov", textTrak(2, null), box("mvex", box("trex", new byte[4], int32(2), int32(1), int32(10), int32(1), int32(0))));
+        byte[] probe = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)),
+            box("trun", new byte[] {0, 0, 8, 1}, int32(1), int32(0), int32(-2))));
+        byte[] fragment = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)),
+            box("trun", new byte[] {0, 0, 8, 1}, int32(1), int32(probe.length + 8), int32(-2))));
+        TimeRecorder recorder = new TimeRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(join(moov, fragment, box("mdat", ascii("a"))), recorder, errors);
+        assertEquals(Collections.singletonList("0->4294967294=a"), recorder.samples);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
     private static byte[] moof(byte[] trafs)
     {
         return box("moof", box("mfhd", new byte[4], int32(1)), trafs);

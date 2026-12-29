@@ -78,15 +78,27 @@ They do not imply that .NET exposes the same directory types.
 
 `Source/com/drew/imaging/isobmff/IsoSamples.java` locates the samples of the
 tracks a sample reader accepts, from the sample tables (`stsc`, `stsz`/`stz2`,
-`stco`/`co64`, `stts`) and from the track runs of fragmented files. .NET has no
-equivalent yet.
+`stco`/`co64`, `stts`, `ctts`) and from the track runs of fragmented files. .NET
+has no equivalent yet.
+
+Each sample carries its decoding time and its presentation time, both in the
+track's time scale. The presentation time is the decoding time plus the
+composition offset (`ctts`, or the offset in a track run), with the track's edit
+list (`edts/elst`) applied: an empty edit at the start delays the samples, an
+edit that starts inside the media advances them, and a sample that no edit
+presents has the presentation time -1. Segment durations are converted from the
+movie's time scale (`mvhd`) to the track's.
 
 Known limits:
 
 - A track is identified by the format of its first sample description. The
   sample description index of `stsc`, `tfhd` and `trex` is not read, so samples
   that select another description of the track are handed over like the rest.
-- Edit lists are not applied.
+- The media rate of an edit is not applied.
+- Composition offsets of version 0 are read as unsigned, as ISO/IEC 14496-12
+  defines them.
+- An edit list is read up to the same number of entries as the samples of a
+  track.
 - The number of samples read per track is capped by the caller; a capped track
   is reported as an error.
 
