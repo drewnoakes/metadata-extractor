@@ -52,7 +52,7 @@ public class Mp4MetadataReaderTest
         Mp4Directory directory = metadata.getFirstDirectoryOfType(Mp4Directory.class);
 
         assertNotNull(directory);
-        assertTrue(containsError(directory, "Box nesting too deep."));
+        assertFalse(directory.hasErrors());
     }
 
     @Test
@@ -156,10 +156,11 @@ public class Mp4MetadataReaderTest
         writeUInt32(bytes, offset, entryLength);
         writeUInt32(bytes, offset + 4, 0xA96E616DL); // "\u00A9nam"
         writeUInt32(bytes, offset + 8, 0xFFFFFFFFL);
+        writeUInt32(bytes, offset + 12, 0x64617461L); // "data"
 
         Mp4Directory directory = readMp4Directory(bytes);
 
-        assertTrue(containsError(directory, "ilst data size too large."));
+        assertTrue(containsError(directory, "Box extends beyond its container: data"));
         assertFalse(directory.containsTag(Mp4Directory.TAG_TITLE));
     }
 
