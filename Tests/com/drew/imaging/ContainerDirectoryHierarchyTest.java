@@ -9,13 +9,12 @@
  */
 package com.drew.imaging;
 
-import com.drew.imaging.mp4.Mp4Reader;
+import com.drew.imaging.mp4.Mp4MetadataReader;
 import com.drew.imaging.quicktime.QuickTimeReader;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.mov.QuickTimeAtomHandler;
 import com.drew.metadata.mov.QuickTimeDirectory;
-import com.drew.metadata.mp4.Mp4BoxHandler;
 import com.drew.metadata.mp4.Mp4Directory;
 import com.drew.metadata.mp4.media.Mp4UuidBoxDirectory;
 import com.drew.metadata.xmp.XmpDirectory;
@@ -56,7 +55,7 @@ public class ContainerDirectoryHierarchyTest
         for (String type : new String[] {"soun", "vide", "hint", "text", "meta"}) {
             Metadata metadata = new Metadata();
             for (int i = 0; i < 2; i++)
-                Mp4Reader.extract(new ByteArrayInputStream(track(type)), new Mp4BoxHandler(metadata));
+                readMp4(track(type), metadata);
             List<Directory> directories = directories(metadata);
             assertEquals(type, 4, directories.size());
             assertNull(directories.get(0).getParent());
@@ -78,7 +77,7 @@ public class ContainerDirectoryHierarchyTest
         assertSame(directories.get(0), directories.get(2).getParent());
 
         metadata = new Metadata();
-        Mp4Reader.extract(new ByteArrayInputStream(bytes), new Mp4BoxHandler(metadata));
+        readMp4(bytes, metadata);
         directories = directories(metadata);
         assertEquals(3, directories.size());
         assertSame(directories.get(0), directories.get(1).getParent());
@@ -90,7 +89,7 @@ public class ContainerDirectoryHierarchyTest
     {
         Metadata metadata = new Metadata();
         QuickTimeReader.extract(new ByteArrayInputStream(track("none")), new QuickTimeAtomHandler(metadata));
-        Mp4Reader.extract(new ByteArrayInputStream(track("none")), new Mp4BoxHandler(metadata));
+        readMp4(track("none"), metadata);
         assertEquals(2, metadata.getDirectoryCount());
         assertNull(metadata.getFirstDirectoryOfType(QuickTimeDirectory.class).getParent());
         assertNull(metadata.getFirstDirectoryOfType(Mp4Directory.class).getParent());
@@ -107,15 +106,20 @@ public class ContainerDirectoryHierarchyTest
             + "<rdf:Description rdf:about='' xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='3'/>"
             + "</rdf:RDF></x:xmpmeta>").getBytes(StandardCharsets.UTF_8);
         Metadata metadata = new Metadata();
-        metadata.addDirectory(new Mp4Directory());
-        Mp4Reader.extract(new ByteArrayInputStream(box("uuid", join(uuid, xmp))), new Mp4BoxHandler(metadata));
+        readMp4(box("uuid", join(uuid, xmp)), metadata);
         List<Directory> directories = directories(metadata);
-        assertEquals(4, directories.size());
+        assertEquals(3, directories.size());
         Mp4UuidBoxDirectory uuidDirectory = metadata.getFirstDirectoryOfType(Mp4UuidBoxDirectory.class);
         XmpDirectory xmpDirectory = metadata.getFirstDirectoryOfType(XmpDirectory.class);
-        assertSame(directories.get(1), uuidDirectory.getParent());
+        assertSame(metadata.getFirstDirectoryOfType(Mp4Directory.class), uuidDirectory.getParent());
         assertSame(uuidDirectory, xmpDirectory.getParent());
         assertEquals("3", xmpDirectory.getXmpProperties().get("xmp:Rating"));
+    }
+
+    private static void readMp4(byte[] bytes, Metadata metadata)
+    {
+        Mp4MetadataReader.compile(Mp4MetadataReader.ALL_READERS)
+            .read(new ByteArrayInputStream(bytes), Mp4MetadataReader.newRoot(metadata, null));
     }
 
     private static byte[] track(String type) throws Exception

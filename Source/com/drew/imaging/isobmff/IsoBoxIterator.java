@@ -65,6 +65,9 @@ public final class IsoBoxIterator
     @Nullable
     private BoundedSequentialReader _payload;
     private boolean _done;
+    /** The header of the first box, when it was read before the iteration started. */
+    @Nullable
+    private byte[] _firstHeader;
 
     /**
      * Iterates the boxes in {@code inputStream} up to its end. The stream is read with
@@ -150,14 +153,18 @@ public final class IsoBoxIterator
             }
         }
         long start = _reader.getPosition();
-        if (_end != -1 && start >= _end) {
+        if (_firstHeader == null && _end != -1 && start >= _end) {
             _done = true;
             return null;
         }
         _done = true;
         IsoBox box;
         try {
-            if (_end != -1) {
+            if (_firstHeader != null) {
+                byte[] header = _firstHeader;
+                _firstHeader = null;
+                box = new IsoBox(_reader, _end, start - header.length, header);
+            } else if (_end != -1) {
                 if (endsWithQuickTimeTerminator(start))
                     return null;
                 box = new IsoBox(_reader, _end);
@@ -271,6 +278,14 @@ public final class IsoBoxIterator
             throw new IOException("Maximum box nesting depth exceeded");
         SequentialReader buffer = _payload == null ? null : _payload.inputView();
         return new IsoBoxIterator(buffer != null ? buffer : _reader, _payloadEnd, _depth + 1, box);
+    }
+
+    /** Starts with the box whose 8 header bytes, {@code header}, were the last bytes read. */
+    @NotNull
+    IsoBoxIterator startingWith(@NotNull byte[] header)
+    {
+        _firstHeader = header;
+        return this;
     }
 
     /** The error for a payload that the input ends inside of. */

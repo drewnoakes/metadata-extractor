@@ -7,9 +7,11 @@ code alone is not enough to identify a payload's meaning.
 
 ## Implementation mapping
 
-- Java: `Source/com/drew/imaging/mp4/Mp4Reader.java` traverses boxes using handlers
-  in `Source/com/drew/metadata/mp4/`. The handler-based implementation chooses
-  which boxes and containers to read; handler context controls media parsing.
+- Java: `Source/com/drew/imaging/mp4/Mp4MetadataReader.java` reads boxes with box
+  readers registered by path, on the shared box iterator and box readers in
+  `Source/com/drew/imaging/isobmff/`. Directories are in
+  `Source/com/drew/metadata/mp4/`. The registered paths choose which boxes and
+  containers are read; the handler type of a track controls media parsing.
 - .NET: MP4 metadata is read by
   `MetadataExtractor/Formats/QuickTime/QuickTimeMetadataReader.cs`.
   `MetadataExtractor/Formats/Iso14496/` contains box infrastructure used by the
@@ -20,6 +22,41 @@ particular metadata feature is missing. Supported tags, media properties, box
 boundary handling, and resource limits must be compared individually.
 No exhaustive MP4 feature-parity check is implied by this documentation migration.
 
+## Java implementation
+
+The MP4 reader is a set of box readers registered by path (`ftyp`, `moov/mvhd`,
+`moov/trak/tkhd`, `moov/trak/mdia/hdlr`, `moov/trak/mdia/minf/stbl/stsd`, ...),
+published as `Mp4MetadataReader.ALL_READERS`; callers can pass them together with
+readers of their own to `Mp4MetadataReader.readMetadata(InputStream, Iterable)`,
+or compile them once with `Mp4MetadataReader.compile` and read each file with
+`IsoBoxReaders.read` from a file context made by `Mp4MetadataReader.newRoot`,
+which can hold per-file state and an error handler of their own.
+`Mp4MetadataReader.prepare` adds the MP4 directory to a file context made for
+another format. `USER_DATA_READER`, which reads location, title, comment and
+`Xtra` values from `udta`, can be left out or replaced.
+
+The MP4 layout is the standard ISO layout (`IsoStandardLayout`) with QuickTime's
+deviations: a `meta` box in `moov` or `trak` without a FullBox header, its `keys`
+box, and sound descriptions of version 1 and 2. A `meta` box in `moov` or `trak`
+is found in both forms, so the layout looks at its first four bytes: version and
+flags of a FullBox are 0, the size of a first child box is not. The walk descends only into
+containers on the way to a registered path and skips everything else unread. A
+box is read where its path says it is: an `hdlr` or `minf` box outside
+`moov/trak/mdia` does not start a media directory. A box with several readers is
+read into memory once, up to 64 MiB by default
+(`IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD`);
+`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit.
+[Canon CR3](CR3.md) describes the limits and end-of-input behavior of the shared
+box iterator.
+
+File-level values are stored in `Mp4Directory`. Each track whose `hdlr` handler
+type is `soun`, `vide`, `hint`, `text` or `meta` gets one media directory of the
+matching type (`Mp4SoundDirectory`, `Mp4VideoDirectory`, `Mp4HintDirectory`,
+`Mp4TextDirectory`, `Mp4MetaDirectory`); tracks of other handler types get none.
+Media header values are kept per track, so a track without `mdhd` does not take
+the values of the track before it. Each `uuid` box at the top level, in `moov` or
+in `trak` gets one `Mp4UuidBoxDirectory`.
+
 ## Java UUID payloads
 
 Java dispatches recognized UUID-box payloads to its Exif, IPTC, Photoshop
@@ -27,8 +64,8 @@ image resource, and XMP readers.
 
 ## Java directory relationships
 
-Media-handler directories and UUID-box directories identify the concrete MP4
-directory whose handler created them as their parent. Decoded Exif, IPTC,
+Media directories and `Mp4UuidBoxDirectory` instances identify the file's
+`Mp4Directory` as their parent, when the file context has one. Decoded Exif, IPTC,
 Photoshop and XMP payloads inside a UUID retain that UUID directory as their
 parent, preserving any deeper relationships. Separate extractions and sibling
 tracks do not acquire parents from one another.
