@@ -19,7 +19,11 @@ have not been revalidated. It is not a substitute for the relevant specification
 - .NET: `MetadataExtractor/Formats/Heif/` and
   `MetadataExtractor/Formats/Iso14496/`.
 
-This document migrates a reference, not a verified feature inventory. Do not
+The Java picture handler reads Exif items, XMP from MIME items of type
+`application/rdf+xml`, and embedded ICC profiles in `rICC` and `prof`
+colour-information boxes.
+
+This is not a complete feature inventory. Do not
 infer equivalent item, property, Exif, XMP, thumbnail, or transformation support
 from the shared format name. Compare the same sample bytes and the applicable
 specification before recording a capability gap or claiming parity.

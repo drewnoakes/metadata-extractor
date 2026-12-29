@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.heif.boxes;
@@ -101,7 +100,7 @@ public class ItemLocationBox extends FullBox
         }
     }
 
-    public Long getIntFromUnknownByte(int variable, SequentialReader reader) throws IOException
+    public long getIntFromUnknownByte(int variable, SequentialReader reader) throws IOException
     {
         switch(variable) {
             case (0):
@@ -109,15 +108,15 @@ public class ItemLocationBox extends FullBox
                 // absent and its value is 0 (e.g. the location is carried entirely by base_offset).
                 return 0L;
             case (1):
-                return (long)reader.getUInt8();
+                return reader.getUInt8();
             case (2):
-                return (long)reader.getUInt16();
+                return reader.getUInt16();
             case (4):
-                return (long)reader.getUInt32();
+                return reader.getUInt32();
             case (8):
                 return reader.getInt64();
             default:
-                return null;
+                throw new IOException("Unsupported iloc field size of " + variable + " bytes");
         }
     }
 

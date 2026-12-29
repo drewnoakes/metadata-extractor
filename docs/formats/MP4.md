@@ -20,6 +20,11 @@ particular metadata feature is missing. Supported tags, media properties, box
 boundary handling, and resource limits must be compared individually.
 No exhaustive MP4 feature-parity check is implied by this documentation migration.
 
+## Java UUID payloads
+
+Java dispatches recognized UUID-box payloads to its Exif, IPTC, Photoshop
+image resource, and XMP readers.
+
 ## Track samples (Java only)
 
 `Source/com/drew/imaging/isobmff/IsoSamples.java` locates the samples of the
