@@ -33,4 +33,6 @@ final class WalkState
     /** The ranges asked for and not served yet. */
     @NotNull
     final Ranges ranges = new Ranges();
+    /** How many problems were reported for the file; see {@link IsoBoxContext#MAX_ERRORS}. */
+    int errorsReported;
 }
