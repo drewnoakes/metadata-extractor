@@ -74,6 +74,22 @@ These links provide logical file-level grouping beneath an aggregate MP4
 directory, not an exact box-containment tree or a directory for every ISO box.
 They do not imply that .NET exposes the same directory types.
 
+## Track samples (Java only)
+
+`Source/com/drew/imaging/isobmff/IsoSamples.java` locates the samples of the
+tracks a sample reader accepts, from the sample tables (`stsc`, `stsz`/`stz2`,
+`stco`/`co64`, `stts`) and from the track runs of fragmented files. .NET has no
+equivalent yet.
+
+Known limits:
+
+- A track is identified by the format of its first sample description. The
+  sample description index of `stsc`, `tfhd` and `trex` is not read, so samples
+  that select another description of the track are handed over like the rest.
+- Edit lists are not applied.
+- The number of samples read per track is capped by the caller; a capped track
+  is reported as an error.
+
 ## References
 
 - ISO/IEC 14496-12:2015, as cited by the original Java package documentation:
