@@ -60,11 +60,17 @@ in `trak` gets one `Mp4UuidBoxDirectory`.
 The boxes inside the first sample entry of a sound or video track are read for
 what they say about the stream. A sound track gets its maximum and average
 bitrate from the `esds` decoder configuration (also when QuickTime nests it in
-`wave`), a video track from `btrt`; a bitrate of 0 is left out. A protected
-entry (`enca`, `encv`, `enct`, `encs`, `drms`, `drmi`) is its own protection
-scheme (`Mp4MediaDirectory.TAG_PROTECTION_SCHEME`) until `sinf/schm` names one,
-such as `cenc` or `cbcs`, and the original format from `sinf/frma` replaces the
-entry type in the format tags. Further sample entries of a track are not read.
+`wave`), a video track from `btrt`; a bitrate of 0 is left out. The lengths of
+the ES_Descriptor and of its DecoderConfigDescriptor are checked against the box
+and against each other; one that does not fit is reported and gives no bitrates.
+A protected entry (`enca`, `encv`, `enct`, `encs`, `drms`, `drmi`) of any kind
+of track is its own protection scheme
+(`Mp4MediaDirectory.TAG_PROTECTION_SCHEME`). In a sound or video entry
+`sinf/schm` names the scheme, such as `cenc` or `cbcs`, and the original format
+from `sinf/frma` replaces the entry type in the format tags. A protected text or
+system entry is not entered: where its boxes start depends on the original
+format, which is only known from inside them. Further sample entries of a track
+are not read.
 
 ## Java UUID payloads
 

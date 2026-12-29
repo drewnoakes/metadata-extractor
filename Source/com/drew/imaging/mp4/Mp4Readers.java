@@ -251,7 +251,7 @@ final class Mp4Readers
             @Override
             public void read(@NotNull IsoBoxContext box) throws IOException
             {
-                readSampleDescription(box.payload(), box.get(Mp4MediaDirectory.class));
+                readSampleDescription(box);
             }
         }, SAMPLE_TABLE + "stsd"),
         on(new IsoBoxReaders.Callback()
@@ -404,17 +404,31 @@ final class Mp4Readers
         }
     }
 
-    /** Reads the first entry of a sound or video track's {@code stsd}. */
-    private static void readSampleDescription(@NotNull SequentialReader reader, @Nullable Mp4MediaDirectory media) throws IOException
+    /**
+     * Reads the first entry of a track's {@code stsd}: whether it is protected, for any kind of
+     * track, and the fields of a sound or video entry.
+     */
+    private static void readSampleDescription(@NotNull IsoBoxContext box) throws IOException
     {
-        if (!(media instanceof Mp4SoundDirectory) && !(media instanceof Mp4VideoDirectory))
+        Mp4MediaDirectory media = box.get(Mp4MediaDirectory.class);
+        if (media == null)
             return;
+        boolean soundOrVideo = media instanceof Mp4SoundDirectory || media instanceof Mp4VideoDirectory;
+        if (!soundOrVideo && box.box().payloadSize < 16)
+            return;
+        SequentialReader reader = box.payload();
         // ISO/IED 14496-12:2015 pg.33: version and flags, entry count, entry size, format
-        reader.skip(12);
+        reader.skip(4);
+        long entryCount = reader.getUInt32();
+        if (!soundOrVideo && entryCount == 0)
+            return;
+        reader.skip(4);
         String format = reader.getString(4);
-        reader.skip(8);
         if (PROTECTED_FORMATS.contains(format))
             media.setString(Mp4MediaDirectory.TAG_PROTECTION_SCHEME, format);
+        if (!soundOrVideo)
+            return;
+        reader.skip(8);
         if (media instanceof Mp4SoundDirectory) {
             // ISO/IED 14496-12:2015 pg.161
             reader.skip(8);
@@ -470,7 +484,7 @@ final class Mp4Readers
             setBitrates(media, Mp4VideoDirectory.TAG_MAX_BITRATE, Mp4VideoDirectory.TAG_AVERAGE_BITRATE, payload);
         } else if (type.equals("esds")) {
             if (media instanceof Mp4SoundDirectory)
-                readDecoderConfiguration(payload, box.box().payloadSize, media);
+                readDecoderConfiguration(box, media);
         } else if (type.equals("frma")) {
             String original = payload.getString(4, Charsets.ISO_8859_1);
             if (!PROTECTED_FORMATS.contains(entry.box().type))
@@ -514,17 +528,24 @@ final class Mp4Readers
 
     /**
      * ISO/IEC 14496-1: the ES_Descriptor (tag 3) of {@code esds} holds a DecoderConfigDescriptor
-     * (tag 4) with the buffer size and the maximum and average bitrates. Descriptor lengths are
-     * 7-bit groups with a continuation bit.
+     * (tag 4) with the buffer size and the maximum and average bitrates. A descriptor that does
+     * not fit the one around it, or the box, is reported and gives no bitrates.
      */
-    private static void readDecoderConfiguration(@NotNull SequentialReader payload, long size, @NotNull Mp4MediaDirectory sound) throws IOException
+    private static void readDecoderConfiguration(@NotNull IsoBoxContext box, @NotNull Mp4MediaDirectory sound) throws IOException
     {
+        long size = box.box().payloadSize;
         if (size != -1 && size < 4 + 2 + 3 + 2 + 13)
             return;
+        SequentialReader payload = box.payload();
         payload.skip(4);
         if (payload.getUInt8() != 0x03)
             return;
-        skipDescriptorLength(payload);
+        long length = descriptorLength(payload);
+        long end = payload.getPosition() + length;
+        if (size != -1 && end > size) {
+            box.addError("ES_Descriptor of " + length + " bytes extends beyond its box");
+            return;
+        }
         payload.skip(2);
         int flags = payload.getUInt8();
         if ((flags & 0x80) != 0)
@@ -535,17 +556,26 @@ final class Mp4Readers
             payload.skip(2);
         if (payload.getUInt8() != 0x04)
             return;
-        skipDescriptorLength(payload);
+        length = descriptorLength(payload);
+        if (length < 13 || length > end - payload.getPosition()) {
+            box.addError("DecoderConfigDescriptor of " + length + " bytes does not fit its ES_Descriptor");
+            return;
+        }
         payload.skip(5);
         setBitrates(sound, Mp4SoundDirectory.TAG_MAX_BITRATE, Mp4SoundDirectory.TAG_AVERAGE_BITRATE, payload);
     }
 
-    private static void skipDescriptorLength(@NotNull SequentialReader payload) throws IOException
+    /** The length of a descriptor: up to four groups of seven bits, each but the last with the top bit set. */
+    private static long descriptorLength(@NotNull SequentialReader payload) throws IOException
     {
+        long length = 0;
         for (int i = 0; i < 4; i++) {
-            if ((payload.getUInt8() & 0x80) == 0)
+            int group = payload.getUInt8();
+            length = (length << 7) | (group & 0x7F);
+            if ((group & 0x80) == 0)
                 break;
         }
+        return length;
     }
 
     private static double fixedPoint(long value)

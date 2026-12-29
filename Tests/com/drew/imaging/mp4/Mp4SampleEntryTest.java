@@ -22,12 +22,15 @@ package com.drew.imaging.mp4;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.mp4.media.Mp4MediaDirectory;
 import com.drew.metadata.mp4.media.Mp4SoundDirectory;
+import com.drew.metadata.mp4.media.Mp4TextDirectory;
 import com.drew.metadata.mp4.media.Mp4VideoDirectory;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -35,11 +38,21 @@ import static org.junit.Assert.assertTrue;
 
 public class Mp4SampleEntryTest
 {
-    /** An ES_Descriptor (3) with a DecoderConfigDescriptor (4): buffer size, maximum and average bitrate. */
-    private static final byte[] ESDS = box("esds", int32(0),
-        new byte[] {0x03, 23}, int16(1), new byte[] {0},
-        new byte[] {0x04, 15, 0x40, 0x15}, new byte[] {0, 0x18, 0}, int32(192000), int32(128000),
-        new byte[] {0x05, 2, 0x12, 0x10});
+    /**
+     * An ES_Descriptor (3) of 25 bytes: ES_ID and flags, a DecoderConfigDescriptor (4) of 17 with
+     * the buffer size, the maximum and average bitrate and a DecoderSpecificInfo (5), then an
+     * SLConfigDescriptor (6).
+     */
+    private static final byte[] ESDS = esds(25, 17);
+
+    private static byte[] esds(int esLength, int configLength)
+    {
+        return box("esds", int32(0),
+            new byte[] {0x03, (byte) esLength}, int16(1), new byte[] {0},
+            new byte[] {0x04, (byte) configLength, 0x40, 0x15}, new byte[] {0, 0x18, 0}, int32(192000), int32(128000),
+            new byte[] {0x05, 2, 0x12, 0x10},
+            new byte[] {0x06, 1, 2});
+    }
 
     @Test
     public void testBitratesOfSoundAndVideo() throws Exception
@@ -135,6 +148,48 @@ public class Mp4SampleEntryTest
         assertFalse(directory.containsTag(Mp4SoundDirectory.TAG_MAX_BITRATE));
         assertEquals("mp4a", directory.getString(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW));
         assertTrue(metadata.hasErrors());
+    }
+
+    @Test
+    public void testDescriptorLengthsThatDoNotFitAreReported() throws Exception
+    {
+        // the ES_Descriptor is longer than the box, the DecoderConfigDescriptor longer than the
+        // ES_Descriptor, or shorter than its own fields
+        for (int[] lengths : new int[][] {{26, 17}, {25, 127}, {25, 21}, {25, 12}}) {
+            String name = lengths[0] + ", " + lengths[1];
+            Metadata metadata = read(box("moov", trak("soun", soundEntry("mp4a", 0, esds(lengths[0], lengths[1])))));
+            Mp4SoundDirectory directory = metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class);
+            assertFalse(name, directory.containsTag(Mp4SoundDirectory.TAG_MAX_BITRATE));
+            assertFalse(name, directory.containsTag(Mp4SoundDirectory.TAG_AVERAGE_BITRATE));
+            assertEquals(name, "mp4a", directory.getString(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW));
+            assertTrue(name, metadata.hasErrors());
+        }
+    }
+
+    @Test
+    public void testDescriptorLengthOfSeveralBytes() throws Exception
+    {
+        byte[] esds = box("esds", int32(0),
+            new byte[] {0x03, (byte) 0x80, (byte) 0x80, (byte) 0x80, 21}, int16(1), new byte[] {0},
+            new byte[] {0x04, (byte) 0x80, (byte) 0x80, (byte) 0x80, 13, 0x40, 0x15}, new byte[] {0, 0x18, 0}, int32(192000), int32(128000));
+        Metadata metadata = read(box("moov", trak("soun", soundEntry("mp4a", 0, esds))));
+        Mp4SoundDirectory directory = metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class);
+        assertEquals(192000, directory.getLong(Mp4SoundDirectory.TAG_MAX_BITRATE));
+        assertEquals(128000, directory.getLong(Mp4SoundDirectory.TAG_AVERAGE_BITRATE));
+        assertFalse(metadata.hasErrors());
+    }
+
+    @Test
+    public void testProtectedTextEntryIsItsOwnScheme() throws Exception
+    {
+        byte[] sinf = box("sinf", box("frma", ascii("wvtt")), box("schm", int32(0), ascii("cenc"), int32(0x10000)));
+        Metadata metadata = read(box("moov", trak("text", box("enct", new byte[8], sinf)), trak("text", box("wvtt", new byte[8])), trak("text")));
+        List<Mp4TextDirectory> directories = new ArrayList<Mp4TextDirectory>(metadata.getDirectoriesOfType(Mp4TextDirectory.class));
+        assertEquals(3, directories.size());
+        assertEquals("enct", directories.get(0).getString(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+        assertFalse(directories.get(1).containsTag(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+        assertFalse(directories.get(2).containsTag(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+        assertFalse(metadata.hasErrors());
     }
 
     private static Metadata read(byte[] file)
