@@ -460,23 +460,27 @@ final class Mp4Readers
     }
 
     /** ISO 6709 Annex H: latitude, longitude and an optional altitude, each signed; the string ends with a slash. */
-    private static final Pattern COORDINATES = Pattern.compile("([+-]\\d+(?:\\.\\d+)?)([+-]\\d+(?:\\.\\d+)?)([+-]\\d+(?:\\.\\d+)?)?");
+    private static final Pattern COORDINATES = Pattern.compile("([+-]\\d+(?:[.,]\\d+)?)([+-]\\d+(?:[.,]\\d+)?)([+-]\\d+(?:[.,]\\d+)?)?");
 
     /**
      * Sets the latitude, longitude and altitude of an ISO 6709 string such as
      * {@code +48.8577+002.2950+035.000/}. Latitude and longitude are degrees, degrees and
      * minutes, or degrees, minutes and seconds, told apart by the digits before the point: two
-     * (three for longitude) for degrees alone, two more for minutes, four more for seconds.
+     * (three for longitude) for degrees alone, two more for minutes, four more for seconds. The
+     * decimal marker is a point or a comma. A file's first location is kept whole: a later one
+     * replaces none of its values, as it could not take back an altitude it does not have.
      */
     static void readLocation(@NotNull String iso6709, @NotNull Mp4Directory directory)
     {
+        if (directory.containsTag(Mp4Directory.TAG_LATITUDE))
+            return;
         Matcher matcher = COORDINATES.matcher(iso6709);
         if (!matcher.find())
             return;
-        directory.setDouble(Mp4Directory.TAG_LATITUDE, angle(matcher.group(1), 2));
-        directory.setDouble(Mp4Directory.TAG_LONGITUDE, angle(matcher.group(2), 3));
+        directory.setDouble(Mp4Directory.TAG_LATITUDE, angle(matcher.group(1).replace(',', '.'), 2));
+        directory.setDouble(Mp4Directory.TAG_LONGITUDE, angle(matcher.group(2).replace(',', '.'), 3));
         if (matcher.group(3) != null)
-            directory.setDouble(Mp4Directory.TAG_ALTITUDE, Double.parseDouble(matcher.group(3)));
+            directory.setDouble(Mp4Directory.TAG_ALTITUDE, Double.parseDouble(matcher.group(3).replace(',', '.')));
     }
 
     private static double angle(@NotNull String token, int degreeDigits)

@@ -76,6 +76,39 @@ public class Mp4LocationTest
     }
 
     @Test
+    public void testCommaAsDecimalMarker() throws Exception
+    {
+        Mp4Directory directory = location("+48,8577-002,2950+035,5/");
+        assertEquals(48.8577, directory.getDouble(Mp4Directory.TAG_LATITUDE), 1e-9);
+        assertEquals(-2.2950, directory.getDouble(Mp4Directory.TAG_LONGITUDE), 1e-9);
+        assertEquals(35.5, directory.getDouble(Mp4Directory.TAG_ALTITUDE), 1e-9);
+        directory = location("+48-002,2950/");
+        assertEquals(48, directory.getDouble(Mp4Directory.TAG_LATITUDE), 1e-9);
+        assertEquals(-2.2950, directory.getDouble(Mp4Directory.TAG_LONGITUDE), 1e-9);
+        assertFalse(directory.containsTag(Mp4Directory.TAG_ALTITUDE));
+    }
+
+    @Test
+    public void testTheFirstLocationIsKeptWhole() throws Exception
+    {
+        byte[] file = box("moov",
+            box("udta", xyz("Paris"), xyz("+48.8577+002.2950+035.5/")),
+            box("trak", box("udta", xyz("+40.6894-074.0447/"))));
+        Mp4Directory directory = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(file)).getFirstDirectoryOfType(Mp4Directory.class);
+        assertEquals(48.8577, directory.getDouble(Mp4Directory.TAG_LATITUDE), 1e-9);
+        assertEquals(2.2950, directory.getDouble(Mp4Directory.TAG_LONGITUDE), 1e-9);
+        assertEquals(35.5, directory.getDouble(Mp4Directory.TAG_ALTITUDE), 1e-9);
+
+        file = box("moov",
+            box("udta", xyz("+40.6894-074.0447/")),
+            box("trak", box("udta", xyz("+48.8577+002.2950+035.5/"))));
+        directory = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(file)).getFirstDirectoryOfType(Mp4Directory.class);
+        assertEquals(40.6894, directory.getDouble(Mp4Directory.TAG_LATITUDE), 1e-9);
+        assertEquals(-74.0447, directory.getDouble(Mp4Directory.TAG_LONGITUDE), 1e-9);
+        assertFalse(directory.containsTag(Mp4Directory.TAG_ALTITUDE));
+    }
+
+    @Test
     public void testTextWithoutCoordinatesSetsNothing() throws Exception
     {
         for (String text : new String[] {"", "Paris", "+48.8577", "48.8577 2.2950"}) {
@@ -98,10 +131,14 @@ public class Mp4LocationTest
     /** The MP4 directory of a file whose {@code udta} holds {@code text} in a {@code ©xyz} box. */
     private static Mp4Directory location(String text) throws Exception
     {
-        byte[] value = text.getBytes(StandardCharsets.UTF_8);
-        byte[] xyz = box("\u00A9xyz", new byte[] {(byte) (value.length >> 8), (byte) value.length, 0x15, (byte) 0xC7}, value);
-        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(box("moov", box("udta", xyz))));
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(box("moov", box("udta", xyz(text)))));
         return metadata.getFirstDirectoryOfType(Mp4Directory.class);
+    }
+
+    private static byte[] xyz(String text)
+    {
+        byte[] value = text.getBytes(StandardCharsets.UTF_8);
+        return box("\u00A9xyz", new byte[] {(byte) (value.length >> 8), (byte) value.length, 0x15, (byte) 0xC7}, value);
     }
 
     private static byte[] box(String type, byte[]... payload)
