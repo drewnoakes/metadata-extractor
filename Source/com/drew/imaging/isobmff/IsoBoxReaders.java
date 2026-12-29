@@ -175,7 +175,7 @@ public final class IsoBoxReaders
     public void read(@NotNull IsoBoxIterator boxes, @NotNull IsoBoxContext root)
     {
         root._nodes = _root.self;
-        root._readers = this;
+        root._walk.readers = this;
         new Walk().walk(boxes, root, _root.self);
         root.done();
     }
@@ -186,7 +186,7 @@ public final class IsoBoxReaders
      */
     public void readRanges(@NotNull IsoBoxIterator boxes, @NotNull IsoBoxContext root)
     {
-        root._readers = this;
+        root._walk.readers = this;
         new Walk().walk(boxes, root, NOWHERE);
         reportPendingRanges(root);
     }
@@ -194,7 +194,7 @@ public final class IsoBoxReaders
     /** Whether ranges asked for are still unserved. */
     public static boolean hasPendingRanges(@NotNull IsoBoxContext root)
     {
-        return root._ranges != null && !root._ranges.isEmpty();
+        return !root._walk.ranges.isEmpty();
     }
 
     /** Reports the ranges still unserved as one error and forgets them. */
@@ -202,7 +202,7 @@ public final class IsoBoxReaders
     {
         if (!hasPendingRanges(root))
             return;
-        List<Ranges.Range> ranges = root._ranges.takeAll();
+        List<Ranges.Range> ranges = root._walk.ranges.takeAll();
         long bytes = 0;
         for (Ranges.Range range : ranges)
             bytes += range.length;
@@ -231,12 +231,12 @@ public final class IsoBoxReaders
                             + container + "'; read to the end of '" + container + "'");
                     }
                     List<Node> next = step(nodes, box);
-                    Ranges ranges = parent.root()._ranges;
-                    if (next.isEmpty() && ranges != null && !ranges.isEmpty()) {
+                    Ranges ranges = parent._walk.ranges;
+                    if (next.isEmpty() && !ranges.isEmpty()) {
                         long end = box.payloadSize == -1 ? Long.MAX_VALUE : box.payloadOffset + box.payloadSize;
                         if (ranges.within(box.payloadOffset, end))
                             serve(boxes, new IsoBoxContext(parent, box), ranges.take(box.payloadOffset, end));
-                        if (_ended || parent.root()._stopped)
+                        if (_ended || parent._walk.stopped)
                             return;
                         continue;
                     }
@@ -255,7 +255,7 @@ public final class IsoBoxReaders
                     context.done();
                     if (_ended)
                         return;
-                    if (parent.root()._stopped)
+                    if (parent._walk.stopped)
                         return;
                 }
             } catch (IOException e) {
@@ -301,7 +301,7 @@ public final class IsoBoxReaders
                             serve(context, range, new BoundedSequentialReader(new SequentialByteArrayReader(bytes, from), from, from + range.length, box));
                         }
                     }
-                    if (_ended || context.root()._stopped)
+                    if (_ended || context._walk.stopped)
                         return;
                     long left = end - box.payloadOffset - payload.getPosition();
                     if (left > 0)

@@ -64,14 +64,9 @@ public final class IsoBoxContext
     /** Where this box is in the registered paths; set by the walk. */
     @Nullable
     Object _nodes;
-    /** The readers of the walk in progress, on the root only. */
-    @Nullable
-    IsoBoxReaders _readers;
-    /** Whether a reader ended the walk, on the root only. */
-    boolean _stopped;
-    /** The ranges asked for and not served yet, on the root only. */
-    @Nullable
-    Ranges _ranges;
+    /** What the walks of this file share. */
+    @NotNull
+    final WalkState _walk;
     @Nullable
     private List<IsoBoxReaders.Callback> _whenDone;
 
@@ -112,6 +107,7 @@ public final class IsoBoxContext
     {
         _parent = null;
         _root = this;
+        _walk = new WalkState();
         _box = null;
         _path = "";
         _metadata = metadata;
@@ -122,6 +118,7 @@ public final class IsoBoxContext
     {
         _parent = parent;
         _root = parent._root;
+        _walk = parent._walk;
         _box = box;
         _metadata = parent._metadata;
         _errors = parent._errors;
@@ -301,9 +298,7 @@ public final class IsoBoxContext
             addError("Range of " + length + " bytes at input offset " + offset + " is not valid; not read");
             return;
         }
-        if (_root._ranges == null)
-            _root._ranges = new Ranges();
-        _root._ranges.add(new Ranges.Range(offset, length, reader));
+        _walk.ranges.add(new Ranges.Range(offset, length, reader));
     }
 
     /**
@@ -314,7 +309,7 @@ public final class IsoBoxContext
      */
     public void walkBoxes(@NotNull byte[] boxes) throws IOException
     {
-        IsoBoxReaders readers = _root._readers;
+        IsoBoxReaders readers = _walk.readers;
         if (readers == null)
             throw new IllegalStateException("No walk in progress");
         int depth = depth() + 1;
@@ -326,7 +321,7 @@ public final class IsoBoxContext
     /** Ends the walk after the current box: nothing further is read from the input. */
     public void stop()
     {
-        _root._stopped = true;
+        _walk.stopped = true;
     }
 
     /** The rest of the payload as an array. */
