@@ -18,6 +18,10 @@ Shared container terminology does not imply equivalent supported tags or media
 properties. Compare those individually against the specification and identical
 inputs before claiming a capability gap.
 
+Java's file-type detector needs 12 bytes for an `ftyp` signature, including its
+four-byte major brand. A classic QuickTime file without `ftyp` can be identified
+from a recognized leading atom's eight-byte header.
+
 ## Directory relationships
 
 Java's media and metadata handler directories identify the concrete QuickTime
