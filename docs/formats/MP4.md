@@ -55,7 +55,9 @@ box is read where its path says it is: an `hdlr` or `minf` box outside
 `moov/trak/mdia` does not start a media directory. A box with several readers is
 read into memory once, up to 64 MiB by default
 (`IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD`);
-`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit.
+`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. A walk
+reports at most 100 problems per file (`IsoBoxContext.MAX_ERRORS`); one notice
+then says that the rest are dropped.
 [Canon CR3](CR3.md) describes the limits and end-of-input behavior of the shared
 box iterator.
 
@@ -91,6 +93,14 @@ QuickTime file gets:
   gives `Mp4Directory` the date and time of its Exif thumbnail.
 - Text, subtitle and timecode tracks get the values of QuickTime's sample
   descriptions and of the timecode media information atom (`tcmi`).
+
+The location in `udta/©xyz` is an ISO 6709 string. Its latitude and longitude
+are read in all three forms, degrees (`+48.8577`), degrees and minutes
+(`+4851.462`), and degrees, minutes and seconds (`+485127.72`), told apart by
+the number of digits before the decimal marker, a point or a comma, and stored
+in degrees. When the string has a third coordinate, `Mp4Directory.TAG_ALTITUDE`
+holds it. When a file has several such boxes, the first with coordinates gives
+all three values and the others are not read.
 
 ## Java UUID payloads
 
