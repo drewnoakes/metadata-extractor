@@ -87,6 +87,12 @@ system entry is not entered: where its boxes start depends on the original
 format, which is only known from inside them. Further sample entries of a track
 are not read.
 
+The raw format tags (`Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW`,
+`Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW`) and the protection scheme hold the
+four bytes of their code as four characters (ISO-8859-1). Their description is
+the code itself when it is printable ASCII, and the hex of its bytes otherwise,
+such as `0x00000000` for an entry type of four zero bytes.
+
 The location in `udta/©xyz` is an ISO 6709 string. Its latitude and longitude
 are read in all three forms, degrees (`+48.8577`), degrees and minutes
 (`+4851.462`), and degrees, minutes and seconds (`+485127.72`), told apart by
