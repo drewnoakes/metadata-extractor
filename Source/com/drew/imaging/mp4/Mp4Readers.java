@@ -946,7 +946,11 @@ final class Mp4Readers
             return;
         switch (type) {
             case 1:
-                meta.directory.setString(tag, reader.getString(length, "UTF-8"));
+                String text = reader.getString(length, "UTF-8");
+                meta.directory.setString(tag, text);
+                Mp4Directory file = directory(box);
+                if (!list && file != null && key.equals(KEY_LOCATION))
+                    readLocation(text, file);
                 break;
             case 13:
             case 14:
@@ -1032,6 +1036,9 @@ final class Mp4Readers
         else
             directory.setLong(tag, value);
     }
+
+    /** The key of {@code keys} under which Apple writes the ISO 6709 location that {@code udta} has in {@code ©xyz}. */
+    private static final String KEY_LOCATION = "com.apple.quicktime.location.ISO6709";
 
     /** iTunes list atoms whose value without a type is a small unsigned integer: flags, counts and IDs. */
     private static final List<String> LIST_INTEGERS = Arrays.asList(

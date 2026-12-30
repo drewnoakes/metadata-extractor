@@ -133,8 +133,13 @@ are read in all three forms, degrees (`+48.8577`), degrees and minutes
 (`+4851.462`), and degrees, minutes and seconds (`+485127.72`), told apart by
 the number of digits before the decimal marker, a point or a comma, and stored
 in degrees. When the string has a third coordinate, `Mp4Directory.TAG_ALTITUDE`
-holds it. When a file has several such boxes, the first with coordinates gives
-all three values and the others are not read.
+holds it. Apple writes the same string as the value of the key
+`com.apple.quicktime.location.ISO6709` of a `meta` with keys and values, and it
+is read from there in the same way; the string itself stays in
+`QuickTimeMetadataDirectory.TAG_LOCATION_ISO6709`. When a file has several
+locations, the first with coordinates gives all three values and the others
+are not read. `QuickTimeMetadataReader` gives these three values to no
+directory, as the QuickTime directories have no tags for them.
 
 ## Java UUID payloads
 
