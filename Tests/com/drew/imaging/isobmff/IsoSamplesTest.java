@@ -35,7 +35,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -97,6 +99,91 @@ public class IsoSamplesTest
         read(file(false), recorder, errors);
         assertEquals(Arrays.asList("1:0=aa", "1:1=bbb", "1:2=c"), recorder.samples);
         assertTrue(errors.isEmpty());
+    }
+
+    /** A file with one {@code meta} track of one sample whose {@code stsd} is {@code stsd}. */
+    private static byte[] fileWithSampleDescription(byte[] stsd)
+    {
+        byte[] hdlr = box("hdlr", new byte[8], ascii("meta"), new byte[13]);
+        byte[] stsz = box("stsz", new byte[4], int32(1), int32(1));
+        byte[] stsc = box("stsc", new byte[4], int32(1), int32(1), int32(1), int32(1));
+        byte[] probe = box("moov", box("trak", box("mdia", hdlr, box("minf", box("stbl", stsd, stsc, stsz, stco(0))))));
+        return join(box("moov", box("trak", box("mdia", hdlr, box("minf", box("stbl", stsd, stsc, stsz, stco(probe.length + 8)))))),
+            box("mdat", ascii("x")));
+    }
+
+    /** Records the sample entry of each track as {@code accepts} and {@code readSample} see it. */
+    private static final class EntryRecorder implements IsoSamples.SampleReader
+    {
+        final List<byte[]> whenAsked = new ArrayList<byte[]>();
+        final List<byte[]> whenRead = new ArrayList<byte[]>();
+
+        @Override
+        public boolean accepts(@NotNull IsoSamples.Track track)
+        {
+            whenAsked.add(track.getSampleEntry());
+            return true;
+        }
+
+        @Override
+        public void readSample(@NotNull IsoBoxContext file, @NotNull IsoSamples.Track track, @NotNull IsoSamples.Sample sample, @NotNull SequentialReader data)
+        {
+            whenRead.add(track.getSampleEntry());
+        }
+    }
+
+    @Test
+    public void testATrackHasItsFirstSampleEntry() throws Exception
+    {
+        // the fields of a sample entry, then a box of the format; a second entry is not kept
+        byte[] fields = {0, 0, 0, 0, 0, 0, 0, 1};
+        byte[] keys = box("keys", box("abcd", ascii("value")));
+        byte[] stsd = box("stsd", new byte[4], int32(2), box("mebx", fields, keys), box("mebx", new byte[8]));
+        EntryRecorder recorder = new EntryRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(fileWithSampleDescription(stsd), recorder, errors);
+
+        // asked once the sample description is read and again once 'moov' is
+        assertEquals(2, recorder.whenAsked.size());
+        assertArrayEquals(join(fields, keys), recorder.whenAsked.get(0));
+        assertArrayEquals(join(fields, keys), recorder.whenAsked.get(1));
+        assertEquals(1, recorder.whenRead.size());
+        assertArrayEquals(join(fields, keys), recorder.whenRead.get(0));
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testASampleEntryIsKeptAsFarAsItsBoxHoldsIt() throws Exception
+    {
+        // an entry that claims 1000 bytes in a box that holds 12 of it, then one without a size of its own
+        byte[] claimsMore = box("stsd", new byte[4], int32(1), int32(1000), ascii("mebx"), new byte[] {1, 2, 3, 4});
+        EntryRecorder recorder = new EntryRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(fileWithSampleDescription(claimsMore), recorder, errors);
+        assertArrayEquals(new byte[] {1, 2, 3, 4}, recorder.whenAsked.get(0));
+
+        byte[] tooSmall = box("stsd", new byte[4], int32(1), int32(4), ascii("mebx"), new byte[] {1, 2, 3, 4});
+        recorder = new EntryRecorder();
+        read(fileWithSampleDescription(tooSmall), recorder, errors);
+        assertNull(recorder.whenAsked.get(0));
+
+        byte[] none = box("stsd", new byte[4], int32(0));
+        recorder = new EntryRecorder();
+        read(fileWithSampleDescription(none), recorder, errors);
+        assertNull(recorder.whenAsked.get(0));
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testALargeSampleEntryIsKeptUpToItsLimit() throws Exception
+    {
+        byte[] stsd = box("stsd", new byte[4], int32(1), box("mebx", new byte[100000]));
+        EntryRecorder recorder = new EntryRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(fileWithSampleDescription(stsd), recorder, errors);
+        assertEquals(64 * 1024, recorder.whenAsked.get(0).length);
+        assertEquals(1, recorder.whenRead.size());
+        assertTrue(errors.toString(), errors.isEmpty());
     }
 
     @Test
