@@ -128,7 +128,7 @@ public class Mp4LayoutTest
 
     private static byte[] entry(int version, int fieldsAfterVersion, int marker)
     {
-        return box("mp4a", new byte[8], new byte[] {0, (byte) version}, new byte[fieldsAfterVersion], box("esds", new byte[] {(byte) marker}));
+        return box("mp4a", new byte[8], new byte[] {0, (byte) version}, new byte[fieldsAfterVersion], box("esds", new byte[] {(byte) marker, 0, 0, 0, 0, 0}));
     }
 
     private static byte[] trak(byte[] stsdHeader, byte[] entry)

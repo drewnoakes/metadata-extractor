@@ -61,8 +61,10 @@ The boxes inside the first sample entry of a sound or video track are read for
 what they say about the stream. A sound track gets its maximum and average
 bitrate from the `esds` decoder configuration (also when QuickTime nests it in
 `wave`), a video track from `btrt`; a bitrate of 0 is left out. The lengths of
-the ES_Descriptor and of its DecoderConfigDescriptor are checked against the box
-and against each other; one that does not fit is reported and gives no bitrates.
+the ES_Descriptor, of its DecoderConfigDescriptor and of the descriptors that
+follow in either are checked against the box and against each other. An `esds`
+with a descriptor that does not fit, with a length that does not end after four
+bytes, or that ends before its fields is reported and gives no bitrates.
 A protected entry (`enca`, `encv`, `enct`, `encs`, `drms`, `drmi`) of any kind
 of track is its own protection scheme
 (`Mp4MediaDirectory.TAG_PROTECTION_SCHEME`). In a sound or video entry

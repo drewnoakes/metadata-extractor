@@ -19,6 +19,7 @@
  */
 package com.drew.imaging.mp4;
 
+import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.mp4.media.Mp4MediaDirectory;
 import com.drew.metadata.mp4.media.Mp4SoundDirectory;
@@ -47,11 +48,16 @@ public class Mp4SampleEntryTest
 
     private static byte[] esds(int esLength, int configLength)
     {
+        return esds(esLength, configLength, 2, 1);
+    }
+
+    private static byte[] esds(int esLength, int configLength, int specificLength, int slLength)
+    {
         return box("esds", int32(0),
             new byte[] {0x03, (byte) esLength}, int16(1), new byte[] {0},
             new byte[] {0x04, (byte) configLength, 0x40, 0x15}, new byte[] {0, 0x18, 0}, int32(192000), int32(128000),
-            new byte[] {0x05, 2, 0x12, 0x10},
-            new byte[] {0x06, 1, 2});
+            new byte[] {0x05, (byte) specificLength, 0x12, 0x10},
+            new byte[] {0x06, (byte) slLength, 2});
     }
 
     @Test
@@ -167,6 +173,55 @@ public class Mp4SampleEntryTest
     }
 
     @Test
+    public void testDescriptorsAfterTheBitratesAreChecked() throws Exception
+    {
+        // the DecoderSpecificInfo is longer than the DecoderConfigDescriptor, or the
+        // SLConfigDescriptor longer than the ES_Descriptor
+        for (int[] lengths : new int[][] {{127, 1}, {3, 1}, {2, 2}, {2, 127}}) {
+            String name = lengths[0] + ", " + lengths[1];
+            Metadata metadata = read(box("moov", trak("soun", soundEntry("mp4a", 0, esds(25, 17, lengths[0], lengths[1])))));
+            Mp4SoundDirectory directory = metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class);
+            assertFalse(name, directory.containsTag(Mp4SoundDirectory.TAG_MAX_BITRATE));
+            assertFalse(name, directory.containsTag(Mp4SoundDirectory.TAG_AVERAGE_BITRATE));
+            assertEquals(name, 1, errors(metadata).size());
+            assertTrue(errors(metadata).get(0), errors(metadata).get(0).contains("does not fit"));
+        }
+    }
+
+    @Test
+    public void testDecoderConfigurationShorterThanItsFieldsIsReported() throws Exception
+    {
+        byte[][] payloads = {
+            {0, 0, 0, 0, 0x03, 0x7f, 0, 1, 0},
+            {0, 0, 0, 0, 0x03},
+            {0, 0},
+            {}
+        };
+        for (byte[] payload : payloads) {
+            String name = payload.length + " bytes";
+            Metadata metadata = read(box("moov", trak("soun", soundEntry("mp4a", 0, box("esds", payload)))));
+            Mp4SoundDirectory directory = metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class);
+            assertFalse(name, directory.containsTag(Mp4SoundDirectory.TAG_MAX_BITRATE));
+            assertEquals(name, "mp4a", directory.getString(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW));
+            assertEquals(name, 1, errors(metadata).size());
+        }
+    }
+
+    @Test
+    public void testDescriptorLengthThatDoesNotEndIsReported() throws Exception
+    {
+        byte[] esds = box("esds", int32(0),
+            new byte[] {0x03, 21}, int16(1), new byte[] {0},
+            new byte[] {0x04, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x8d, 0x40, 0x15}, new byte[] {0, 0x18, 0}, int32(192000), int32(128000));
+        Metadata metadata = read(box("moov", trak("soun", soundEntry("mp4a", 0, esds))));
+        Mp4SoundDirectory directory = metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class);
+        assertFalse(directory.containsTag(Mp4SoundDirectory.TAG_MAX_BITRATE));
+        assertFalse(directory.containsTag(Mp4SoundDirectory.TAG_AVERAGE_BITRATE));
+        assertEquals(1, errors(metadata).size());
+        assertTrue(errors(metadata).get(0), errors(metadata).get(0).contains("four bytes"));
+    }
+
+    @Test
     public void testDescriptorLengthOfSeveralBytes() throws Exception
     {
         byte[] esds = box("esds", int32(0),
@@ -190,6 +245,16 @@ public class Mp4SampleEntryTest
         assertFalse(directories.get(1).containsTag(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
         assertFalse(directories.get(2).containsTag(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
         assertFalse(metadata.hasErrors());
+    }
+
+    private static List<String> errors(Metadata metadata)
+    {
+        List<String> errors = new ArrayList<String>();
+        for (Directory directory : metadata.getDirectories()) {
+            for (String error : directory.getErrors())
+                errors.add(error);
+        }
+        return errors;
     }
 
     private static Metadata read(byte[] file)

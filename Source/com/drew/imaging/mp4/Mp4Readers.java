@@ -534,8 +534,6 @@ final class Mp4Readers
     private static void readDecoderConfiguration(@NotNull IsoBoxContext box, @NotNull Mp4MediaDirectory sound) throws IOException
     {
         long size = box.box().payloadSize;
-        if (size != -1 && size < 4 + 2 + 3 + 2 + 13)
-            return;
         SequentialReader payload = box.payload();
         payload.skip(4);
         if (payload.getUInt8() != 0x03)
@@ -561,8 +559,31 @@ final class Mp4Readers
             box.addError("DecoderConfigDescriptor of " + length + " bytes does not fit its ES_Descriptor");
             return;
         }
+        long configEnd = payload.getPosition() + length;
         payload.skip(5);
-        setBitrates(sound, Mp4SoundDirectory.TAG_MAX_BITRATE, Mp4SoundDirectory.TAG_AVERAGE_BITRATE, payload);
+        long maxBitrate = payload.getUInt32();
+        long averageBitrate = payload.getUInt32();
+        if (!descriptorsFit(box, payload, configEnd, "DecoderConfigDescriptor") || !descriptorsFit(box, payload, end, "ES_Descriptor"))
+            return;
+        if (maxBitrate > 0)
+            sound.setLong(Mp4SoundDirectory.TAG_MAX_BITRATE, maxBitrate);
+        if (averageBitrate > 0)
+            sound.setLong(Mp4SoundDirectory.TAG_AVERAGE_BITRATE, averageBitrate);
+    }
+
+    /** Whether the descriptors from the position of {@code payload} up to {@code end} lie within {@code container}; reports the first that does not. */
+    private static boolean descriptorsFit(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, long end, @NotNull String container) throws IOException
+    {
+        while (payload.getPosition() < end) {
+            int tag = payload.getUInt8();
+            long length = payload.getPosition() < end ? descriptorLength(payload) : 0;
+            if (payload.getPosition() > end || length > end - payload.getPosition()) {
+                box.addError("Descriptor " + tag + " of " + length + " bytes does not fit its " + container);
+                return false;
+            }
+            payload.skip(length);
+        }
+        return true;
     }
 
     /** The length of a descriptor: up to four groups of seven bits, each but the last with the top bit set. */
@@ -573,9 +594,9 @@ final class Mp4Readers
             int group = payload.getUInt8();
             length = (length << 7) | (group & 0x7F);
             if ((group & 0x80) == 0)
-                break;
+                return length;
         }
-        return length;
+        throw new IOException("Descriptor length does not end after four bytes");
     }
 
     private static double fixedPoint(long value)
