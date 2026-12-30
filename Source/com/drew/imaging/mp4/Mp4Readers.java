@@ -980,6 +980,23 @@ final class Mp4Readers
             case 23:
                 meta.directory.setFloat(tag, reader.getFloat32());
                 break;
+            case 24:
+                if (length != 8) {
+                    meta.directory.addError("Invalid size of a value of type " + type + ": " + length);
+                    break;
+                }
+                meta.directory.setDouble(tag, reader.getDouble64());
+                break;
+            case 65:
+            case 66:
+            case 67:
+            case 74:
+            case 75:
+            case 76:
+            case 77:
+            case 78:
+                readSizedInteger(meta.directory, tag, type, reader, length);
+                break;
             case 30:
                 int[] value = new int[length / 4];
                 for (int i = 0; i < value.length; i++)
@@ -991,6 +1008,29 @@ final class Mp4Readers
                     meta.directory.setString(tag, new String(reader.getBytes(length)));
                 break;
         }
+    }
+
+    /**
+     * The integer types of one size each: 65, 66, 67 and 74 are signed and of 8, 16, 32 and 64
+     * bits, 75 to 78 unsigned and as wide. A value an {@code int} holds is set as one, a wider
+     * one as a {@code long}, which for 64 unsigned bits holds the bits.
+     */
+    private static void readSizedInteger(@NotNull QuickTimeMetadataDirectory directory, int tag, int type,
+                                         @NotNull SequentialReader reader, int length) throws IOException
+    {
+        boolean signed = type < 75;
+        int size = 1 << (type == 74 ? 3 : signed ? type - 65 : type - 75);
+        if (length != size) {
+            directory.addError("Invalid size of a value of type " + type + ": " + length);
+            return;
+        }
+        long value = signed ? reader.getInt8() : reader.getUInt8();
+        for (int i = 1; i < size; i++)
+            value = (value << 8) | reader.getUInt8();
+        if (size < 4 || signed && size == 4)
+            directory.setInt(tag, (int) value);
+        else
+            directory.setLong(tag, value);
     }
 
     /** iTunes list atoms whose value without a type is a small unsigned integer: flags, counts and IDs. */

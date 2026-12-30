@@ -89,8 +89,12 @@ QuickTime file gets:
   also when none of its values has a tag. Value types read from `mdta`: UTF-8
   strings (1), JPEG, PNG and BMP data (13, 14, 27), signed integers of one to
   four or of eight bytes (21), unsigned integers of up to four bytes (22),
-  32-bit floats (23), and arrays of 32-bit integers (30). An integer of another
-  size is reported as an error.
+  32-bit floats (23), 64-bit floats (24), arrays of 32-bit integers (30), and
+  the integers of one size each: signed of 8, 16, 32 and 64 bits (65, 66, 67,
+  74) and unsigned of the same widths (75 to 78). An integer an `int` holds is
+  set as one and a wider one as a `long`, which for type 78 holds the 64 bits.
+  An integer of another size, and a value of the types 24 and 65 to 78 that is
+  not as long as its type, is reported as an error.
 - The values of an iTunes-style list (`mdir`) are read by the same type
   indicator, so text is UTF-8 and a flag, count or ID with an integer type is a
   number (`cpil`, `tmpo`, `stik`, `plID` and others). Where the indicator is 0,
