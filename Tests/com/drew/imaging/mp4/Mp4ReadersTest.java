@@ -19,7 +19,10 @@
  */
 package com.drew.imaging.mp4;
 
+import com.drew.imaging.isobmff.IsoBoxReader;
+import com.drew.imaging.isobmff.IsoInput;
 import com.drew.imaging.quicktime.QuickTimeMetadataReader;
+import com.drew.lang.ByteArrayReader;
 import com.drew.lang.Rational;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
@@ -40,7 +43,12 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -337,6 +345,189 @@ public class Mp4ReadersTest
                 return i;
         }
         return -1;
+    }
+
+    @Test
+    public void testTheTransformReaderAddsTheTransformOfTheStillImage() throws Exception
+    {
+        byte[] file = mediaDataFirst(transformEntry(), 1, stillImageSample(72));
+
+        Metadata metadata = readWithTransform(IsoInput.of(new ByteArrayInputStream(file)));
+        assertEquals(1, metadata.getDirectoriesOfType(QuickTimeLivePhotoDirectory.class).size());
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertEquals("1.467 seconds", directory.getDescription(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME));
+        assertArrayEquals(TRANSFORM, (double[]) directory.getObject(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TRANSFORM), 0d);
+        assertArrayEquals(new int[] {1920, 1440}, directory.getIntArray(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_REFERENCE_DIMENSIONS));
+        assertEquals("1920 x 1440", directory.getDescription(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_REFERENCE_DIMENSIONS));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testTheTransformIsReadByPositionToo() throws Exception
+    {
+        byte[] file = mediaDataFirst(transformEntry(), 1, stillImageSample(72));
+
+        Metadata metadata = readWithTransform(IsoInput.of(new ByteArrayReader(file)));
+        assertEquals(1, metadata.getDirectoriesOfType(QuickTimeLivePhotoDirectory.class).size());
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertEquals("1.467 seconds", directory.getDescription(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME));
+        assertArrayEquals(TRANSFORM, (double[]) directory.getObject(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TRANSFORM), 0d);
+        assertEquals("1920 x 1440", directory.getDescription(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_REFERENCE_DIMENSIONS));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testTheTransformIsReadFromMediaDataAfterTheMovie() throws Exception
+    {
+        byte[] sample = stillImageSample(72);
+        byte[] probe = concat(ftyp("qt  "), stillImageMovie(transformEntry(), 1, sample.length, 0));
+        byte[] file = concat(ftyp("qt  "), stillImageMovie(transformEntry(), 1, sample.length, probe.length + 8), box("mdat", sample));
+
+        Metadata metadata = readWithTransform(IsoInput.of(new ByteArrayInputStream(file)));
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertNotNull(directory);
+        assertArrayEquals(TRANSFORM, (double[]) directory.getObject(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TRANSFORM), 0d);
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testTheTransformReaderMayComeBeforeTheDefaultReaders() throws Exception
+    {
+        byte[] file = mediaDataFirst(transformEntry(), 1, stillImageSample(72));
+        List<IsoBoxReader> readers = new ArrayList<IsoBoxReader>();
+        readers.add(Mp4MetadataReader.LIVE_PHOTO_TRANSFORM_READER);
+        readers.addAll(Mp4MetadataReader.ALL_READERS);
+
+        Metadata metadata = Mp4MetadataReader.readMetadata(IsoInput.of(new ByteArrayInputStream(file)), readers);
+        assertEquals(1, metadata.getDirectoriesOfType(QuickTimeLivePhotoDirectory.class).size());
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertEquals("1.467 seconds", directory.getDescription(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME));
+        assertArrayEquals(TRANSFORM, (double[]) directory.getObject(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TRANSFORM), 0d);
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testTheDefaultReadersLeaveTheSampleOfAStillImageUnread() throws Exception
+    {
+        byte[] file = mediaDataFirst(transformEntry(), 1, stillImageSample(72));
+
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(file));
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertNotNull(directory);
+        assertEquals(1, directory.getTagCount());
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testAStillImageSampleWithoutATransformGivesTheTimeAlone() throws Exception
+    {
+        byte[] file = mediaDataFirst(stillImageEntry(), 1, concat(int32(9), int32(1), new byte[] {(byte) 0xFF}));
+
+        Metadata metadata = readWithTransform(IsoInput.of(new ByteArrayInputStream(file)));
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertNotNull(directory);
+        assertEquals("1.467 seconds", directory.getDescription(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME));
+        assertEquals(1, directory.getTagCount());
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testATransformOfAnotherSizeIsLeftOut() throws Exception
+    {
+        byte[] file = mediaDataFirst(transformEntry(), 1, stillImageSample(64));
+
+        Metadata metadata = readWithTransform(IsoInput.of(new ByteArrayInputStream(file)));
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertNotNull(directory);
+        assertFalse(directory.containsTag(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TRANSFORM));
+        assertEquals("1920 x 1440", directory.getDescription(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_REFERENCE_DIMENSIONS));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testAStillImageTrackWithSeveralSamplesGivesNoTransform() throws Exception
+    {
+        byte[] sample = stillImageSample(72);
+        byte[] file = mediaDataFirst(transformEntry(), 2, concat(sample, sample));
+
+        Metadata metadata = readWithTransform(IsoInput.of(new ByteArrayInputStream(file)));
+        assertNull(metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testTheTransformReaderAloneMakesNoDirectory() throws Exception
+    {
+        byte[] file = mediaDataFirst(transformEntry(), 1, stillImageSample(72));
+
+        Metadata metadata = Mp4MetadataReader.readMetadata(IsoInput.of(new ByteArrayInputStream(file)),
+            Collections.singletonList(Mp4MetadataReader.LIVE_PHOTO_TRANSFORM_READER));
+        assertNull(metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testTheQuickTimeReaderTakesTheTransformReader() throws Exception
+    {
+        byte[] file = mediaDataFirst(transformEntry(), 1, stillImageSample(72));
+        List<IsoBoxReader> readers = new ArrayList<IsoBoxReader>(QuickTimeMetadataReader.ALL_READERS);
+        readers.add(Mp4MetadataReader.LIVE_PHOTO_TRANSFORM_READER);
+
+        Metadata metadata = QuickTimeMetadataReader.readMetadata(IsoInput.of(new ByteArrayInputStream(file)), readers);
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertNotNull(directory);
+        assertArrayEquals(TRANSFORM, (double[]) directory.getObject(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TRANSFORM), 0d);
+        assertSame(metadata.getFirstDirectoryOfType(QuickTimeDirectory.class), directory.getParent());
+        assertNoErrors(metadata);
+    }
+
+    private static final double[] TRANSFORM = {1, 0, 4.5, 0, 1, -4.75, 0, 0, 1};
+
+    private static Metadata readWithTransform(IsoInput input) throws Exception
+    {
+        List<IsoBoxReader> readers = new ArrayList<IsoBoxReader>(Mp4MetadataReader.ALL_READERS);
+        readers.add(Mp4MetadataReader.LIVE_PHOTO_TRANSFORM_READER);
+        return Mp4MetadataReader.readMetadata(input, readers);
+    }
+
+    private static byte[] transformEntry()
+    {
+        return box("mebx", new byte[8], localKeys(STILL_IMAGE_TIME,
+            "com.apple.quicktime.live-photo-still-image-transform",
+            "com.apple.quicktime.live-photo-still-image-transform-reference-dimensions"));
+    }
+
+    /** A sample of {@link #transformEntry()}: the marker, {@code transformSize} bytes of {@link #TRANSFORM} and the dimensions 1920 and 1440. */
+    private static byte[] stillImageSample(int transformSize)
+    {
+        ByteBuffer transform = ByteBuffer.allocate(72);
+        for (double value : TRANSFORM)
+            transform.putDouble(value);
+        return concat(
+            concat(int32(9), int32(1), new byte[] {(byte) 0xFF}),
+            concat(int32(8 + transformSize), int32(2), Arrays.copyOf(transform.array(), transformSize)),
+            concat(int32(16), int32(3), ByteBuffer.allocate(8).putFloat(1920f).putFloat(1440f).array()));
+    }
+
+    /** A movie as Apple writes it: {@code mdat}, holding the samples of the still image track, before {@code moov}. */
+    private static byte[] mediaDataFirst(byte[] entry, int samples, byte[] mediaData)
+    {
+        byte[] ftyp = ftyp("qt  ");
+        return concat(ftyp, box("mdat", mediaData), stillImageMovie(entry, samples, mediaData.length / samples, ftyp.length + 8));
+    }
+
+    /** A movie whose still image track has {@code samples} samples of {@code sampleSize} bytes in one chunk at {@code offset}. */
+    private static byte[] stillImageMovie(byte[] entry, int samples, int sampleSize, long offset)
+    {
+        byte[] stbl = box("stbl",
+            box("stsd", int32(0), int32(1), entry),
+            box("stts", int32(0), int32(1), int32(samples), int32(1)),
+            box("stsc", int32(0), int32(1), int32(1), int32(samples), int32(1)),
+            box("stsz", int32(0), int32(sampleSize), int32(samples)),
+            box("stco", int32(0), int32(1), int32(offset)));
+        return box("moov", movieHeader(600),
+            box("trak", box("tkhd", int32(0), int32(0), int32(0), int32(3), new byte[72]), box("edts", editList(880, -1, samples, 0)),
+                box("mdia", mediaHeader(EPOCH_1904, EPOCH_1904, 600, samples), handler("meta"), box("minf", stbl))));
     }
 
     private static final String STILL_IMAGE_TIME = "com.apple.quicktime.still-image-time";

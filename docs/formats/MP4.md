@@ -106,10 +106,24 @@ QuickTime file gets:
   the sample at the moment the photo was taken. Without an empty edit the photo
   is the first frame. A track with more than one sample, or an empty edit
   without a movie time scale, gives no time, and the first such track of a file
-  is the one read. All of this lies in `moov`; the sample in `mdat`, which holds
-  only a marker, is not read. The photo's side of the pair is matched by the
-  content identifier: `com.apple.quicktime.content.identifier` in the movie's
-  `moov/meta` and tag 0x0011 of the Apple makernote in the HEIC or JPEG.
+  is the one read. All of this lies in `moov`; the sample in `mdat`, whose
+  still image time is only a marker, is not read. The photo's side of the pair
+  is matched by the content identifier: `com.apple.quicktime.content.identifier`
+  in the movie's `moov/meta` and tag 0x0011 of the Apple makernote in the HEIC
+  or JPEG.
+- `Mp4MetadataReader.LIVE_PHOTO_TRANSFORM_READER`, which is not among the
+  default readers, reads that sample and adds what newer iOS versions write
+  next to the marker to the Live Photo directory: the 3x3 transform from the
+  video frame to the photo
+  (`com.apple.quicktime.live-photo-still-image-transform`, nine doubles in row
+  order) and the width and height the transform refers to
+  (`...-transform-reference-dimensions`, two floats, kept as integers). A value
+  of another size is left out. Pass the reader together with the default
+  readers, which make the directory: alone it adds nothing. Apple writes `mdat`
+  before `moov`, so from a stream the walk keeps `mdat` in memory up to the
+  buffer limit and reports the sample as not read beyond it; a file is read by
+  position. The reader asks for up to 16 samples of the track and uses the
+  first.
 
 The boxes inside the first sample entry of a sound or video track are read for
 what they say about the stream. A sound track gets its maximum and average

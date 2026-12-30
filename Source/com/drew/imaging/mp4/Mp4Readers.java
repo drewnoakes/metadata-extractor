@@ -954,7 +954,7 @@ final class Mp4Readers
         directory.setRational(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME, time);
         setParent(directory, moov);
         moov.metadata().addDirectory(directory);
-        moov.put(QuickTimeLivePhotoDirectory.class, directory);
+        moov.root().put(QuickTimeLivePhotoDirectory.class, directory);
     }
 
     /**

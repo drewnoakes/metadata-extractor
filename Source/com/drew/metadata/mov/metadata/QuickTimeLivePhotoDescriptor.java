@@ -26,6 +26,7 @@ import com.drew.metadata.TagDescriptor;
 
 import java.util.Locale;
 
+import static com.drew.metadata.mov.metadata.QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_REFERENCE_DIMENSIONS;
 import static com.drew.metadata.mov.metadata.QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME;
 
 public class QuickTimeLivePhotoDescriptor extends TagDescriptor<QuickTimeLivePhotoDirectory>
@@ -41,6 +42,8 @@ public class QuickTimeLivePhotoDescriptor extends TagDescriptor<QuickTimeLivePho
     {
         if (tagType == TAG_STILL_IMAGE_TIME)
             return getStillImageTimeDescription();
+        if (tagType == TAG_STILL_IMAGE_REFERENCE_DIMENSIONS)
+            return getReferenceDimensionsDescription();
         return super.getDescription(tagType);
     }
 
@@ -49,5 +52,14 @@ public class QuickTimeLivePhotoDescriptor extends TagDescriptor<QuickTimeLivePho
     {
         Rational time = _directory.getRational(TAG_STILL_IMAGE_TIME);
         return time == null ? null : String.format(Locale.ROOT, "%.3f seconds", time.doubleValue());
+    }
+
+    @Nullable
+    public String getReferenceDimensionsDescription()
+    {
+        int[] dimensions = _directory.getIntArray(TAG_STILL_IMAGE_REFERENCE_DIMENSIONS);
+        if (dimensions == null || dimensions.length != 2)
+            return null;
+        return dimensions[0] + " x " + dimensions[1];
     }
 }
