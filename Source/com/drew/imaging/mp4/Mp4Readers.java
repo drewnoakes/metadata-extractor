@@ -41,6 +41,7 @@ import com.drew.metadata.exif.ExifDirectoryBase;
 import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.exif.ExifReader;
 import com.drew.metadata.iptc.IptcReader;
+import com.drew.metadata.mov.metadata.QuickTimeLivePhotoDirectory;
 import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
 import com.drew.metadata.mp4.Mp4Dictionary;
 import com.drew.metadata.mp4.Mp4Directory;
@@ -292,6 +293,22 @@ final class Mp4Readers
                 readTimeToSample(box);
             }
         }, SAMPLE_TABLE + "stts"),
+        on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                readEditList(box);
+            }
+        }, TRACK + "edts/elst"),
+        on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                readTimedMetadataKey(box);
+            }
+        }, SAMPLE_TABLE + "stsd/mebx/keys/*/keyd"),
         on(new IsoBoxReaders.Callback()
         {
             @Override
@@ -823,6 +840,14 @@ final class Mp4Readers
                 media.setDouble(Mp4SoundDirectory.TAG_AUDIO_SAMPLE_RATE, header.timeScale);
             return;
         }
+        if (media instanceof Mp4MetaDirectory) {
+            StillImageTrack track = stillImageTrack(box);
+            for (long i = 0; track != null && i < entryCount && track.samples < 2; i++) {
+                track.samples += reader.getUInt32();
+                reader.skip(4);
+            }
+            return;
+        }
         if (!(media instanceof Mp4VideoDirectory) || header == null || header.timeScale == null || header.duration == null)
             return;
         float sampleCount = 0;
@@ -832,6 +857,104 @@ final class Mp4Readers
         }
         if (sampleCount > 0 && header.duration > 0)
             media.setFloat(Mp4VideoDirectory.TAG_FRAME_RATE, (float) header.timeScale / ((float) header.duration / sampleCount));
+    }
+
+    private static final String KEY_STILL_IMAGE_TIME = "com.apple.quicktime.still-image-time";
+
+    /**
+     * What the still image time of a Live Photo is read from, per track: whether the track's
+     * {@code mebx} entry names the key, whether it holds one sample, and the empty edit before
+     * its media. The sample itself is only a marker, so {@code mdat} is not read.
+     */
+    private static final class StillImageTrack
+    {
+        boolean keyed;
+        /** The samples of the track, counted no further than two. */
+        long samples;
+        /** The duration of the empty edit the edit list starts with, in the movie's time scale, or -1. */
+        long emptyEdit = -1;
+    }
+
+    /** The still image state of the track {@code box} lies in; made on first use and read once {@code moov} is. */
+    @Nullable
+    private static StillImageTrack stillImageTrack(@NotNull IsoBoxContext box)
+    {
+        IsoBoxContext trak = box.ancestor("trak");
+        IsoBoxContext moov = box.ancestor("moov");
+        if (trak == null || moov == null)
+            return null;
+        StillImageTrack track = trak.get(StillImageTrack.class);
+        if (track != null)
+            return track;
+        final StillImageTrack created = new StillImageTrack();
+        trak.put(StillImageTrack.class, created);
+        moov.whenDone(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext done)
+            {
+                readStillImageTime(done, created);
+            }
+        });
+        return created;
+    }
+
+    /** {@code trak/edts/elst}: the empty edit before the media, if the list starts with one. */
+    private static void readEditList(@NotNull IsoBoxContext box) throws IOException
+    {
+        long size = box.box().payloadSize;
+        if (size >= 0 && size < 8)
+            return;
+        SequentialReader payload = box.payload();
+        int version = payload.getUInt8();
+        payload.skip(3);
+        if (payload.getUInt32() == 0 || size >= 0 && size < 8 + (version == 1 ? 16 : 8))
+            return;
+        long duration = version == 1 ? payload.getInt64() : payload.getUInt32();
+        long mediaTime = version == 1 ? payload.getInt64() : payload.getInt32();
+        StillImageTrack track = stillImageTrack(box);
+        if (track != null && mediaTime == -1)
+            track.emptyEdit = duration;
+    }
+
+    /** A {@code keyd} of the first {@code mebx} entry of a timed metadata track: a namespace and the key the entry's samples carry. */
+    private static void readTimedMetadataKey(@NotNull IsoBoxContext box) throws IOException
+    {
+        if (box.box().payloadSize != 4 + KEY_STILL_IMAGE_TIME.length()
+            || !"meta".equals(IsoStandardLayout.handlerType(box)) || firstSampleEntry(box) == null)
+            return;
+        SequentialReader payload = box.payload();
+        payload.skip(4);
+        if (!KEY_STILL_IMAGE_TIME.equals(payload.getString(KEY_STILL_IMAGE_TIME.length(), Charsets.ISO_8859_1)))
+            return;
+        StillImageTrack track = stillImageTrack(box);
+        if (track != null)
+            track.keyed = true;
+    }
+
+    /**
+     * The still image time of a Live Photo, once {@code moov} is read: the track keyed
+     * {@code still-image-time} holds one sample, which an empty edit places at the moment the
+     * photo was taken. Without an empty edit the photo is the first frame; a track with more
+     * than one sample gives no time.
+     */
+    private static void readStillImageTime(@NotNull IsoBoxContext moov, @NotNull StillImageTrack track)
+    {
+        if (!track.keyed || track.samples != 1 || moov.get(QuickTimeLivePhotoDirectory.class) != null)
+            return;
+        Rational time = new Rational(0, 1);
+        if (track.emptyEdit > 0) {
+            Mp4Directory file = directory(moov);
+            Long timeScale = file == null ? null : file.getLongObject(Mp4Directory.TAG_TIME_SCALE);
+            if (timeScale == null || timeScale <= 0)
+                return;
+            time = new Rational(track.emptyEdit, timeScale);
+        }
+        QuickTimeLivePhotoDirectory directory = new QuickTimeLivePhotoDirectory();
+        directory.setRational(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME, time);
+        setParent(directory, moov);
+        moov.metadata().addDirectory(directory);
+        moov.put(QuickTimeLivePhotoDirectory.class, directory);
     }
 
     /**

@@ -10,7 +10,7 @@ depending on their enclosing media or metadata handler.
 - Java: QuickTime files are read by the MP4 readers; see
   [ISO base media / MP4](MP4.md). `Source/com/drew/imaging/mp4/Mp4Readers.java`
   reads QuickTime's atoms into the directories of `Source/com/drew/metadata/mp4/`
-  and into `QuickTimeMetadataDirectory`.
+  and into `QuickTimeMetadataDirectory` and `QuickTimeLivePhotoDirectory`.
   `Source/com/drew/imaging/quicktime/QuickTimeMetadataReader.java`, which
   `ImageMetadataReader` uses for files it detects as QuickTime, runs those
   readers and `QuickTimeDirectories` copies what they read into the directories
@@ -19,6 +19,8 @@ depending on their enclosing media or metadata handler.
   directory (hint, timed metadata) are left out, and the video frame rate is
   computed from the first `stts` entry alone. A `uuid` box gets no directory of
   its own; the Exif, IPTC, Photoshop and XMP directories read from one are kept.
+  The Live Photo directory is kept as it is, with the QuickTime directory as its
+  parent.
   `Mp4MetadataReader` reads a QuickTime file into the MP4 directories.
 - .NET: `MetadataExtractor/Formats/QuickTime/` uses callbacks for traversal and
   metadata extraction. This reader also handles MP4 metadata.
