@@ -22,6 +22,7 @@ package com.drew.imaging.mp4;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
+import com.drew.metadata.mp4.media.Mp4HintDirectory;
 import com.drew.metadata.mp4.media.Mp4MediaDirectory;
 import com.drew.metadata.mp4.media.Mp4SoundDirectory;
 import com.drew.metadata.mp4.media.Mp4SubtitleDirectory;
@@ -125,6 +126,27 @@ public class Mp4ReadersTest
         Mp4SoundDirectory soundDirectory = metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class);
         assertNotNull(soundDirectory);
         assertEquals(44100d, soundDirectory.getDouble(Mp4SoundDirectory.TAG_AUDIO_SAMPLE_RATE), 0d);
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testTheLanguageIsReadFromPackedLettersAndFromAMacintoshCode() throws Exception
+    {
+        // 'deu' as three packed letters, 11 (Japanese) and 0 (English) as Macintosh codes, then two that name no language
+        int[] codes = {(4 << 10) | (5 << 5) | 21, 11, 0, 0x7FFF, 100};
+        String[] handlers = {"vide", "soun", "text", "sbtl", "hint"};
+        byte[][] tracks = new byte[codes.length][];
+        for (int i = 0; i < codes.length; i++) {
+            byte[] mdhd = box("mdhd", int32(0), int32(EPOCH_1904), int32(EPOCH_1904), int32(600), int32(600), int16(codes[i]), int16(0));
+            tracks[i] = box("trak", box("mdia", mdhd, handler(handlers[i])));
+        }
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", tracks))));
+
+        assertEquals("deu", metadata.getFirstDirectoryOfType(Mp4VideoDirectory.class).getString(Mp4MediaDirectory.TAG_LANGUAGE_CODE));
+        assertEquals("jpn", metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class).getString(Mp4MediaDirectory.TAG_LANGUAGE_CODE));
+        assertEquals("eng", metadata.getFirstDirectoryOfType(Mp4TextDirectory.class).getString(Mp4MediaDirectory.TAG_LANGUAGE_CODE));
+        assertFalse(metadata.getFirstDirectoryOfType(Mp4SubtitleDirectory.class).containsTag(Mp4MediaDirectory.TAG_LANGUAGE_CODE));
+        assertFalse(metadata.getFirstDirectoryOfType(Mp4HintDirectory.class).containsTag(Mp4MediaDirectory.TAG_LANGUAGE_CODE));
         assertNoErrors(metadata);
     }
 

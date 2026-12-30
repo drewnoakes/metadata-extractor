@@ -70,8 +70,13 @@ or `musi`, gets one media directory of the matching type (`Mp4SoundDirectory`,
 `Mp4TimecodeDirectory`, `Mp4SubtitleDirectory`, `Mp4MusicDirectory`); tracks of
 other handler types get none. Media header values are kept per track, so a track
 without `mdhd` does not take the values of the track before it, and the track's
-`mdhd` is applied whether it comes before or after its `hdlr`. A language code
-of all zero bits is left out. Each `uuid` box at the top level, in `moov` or in
+`mdhd` is applied whether it comes before or after its `hdlr`. The language of
+`mdhd` is read as an ISO 639-2/T code (`Mp4MediaDirectory.TAG_LANGUAGE_CODE`)
+from either of its two forms, which `IsoLanguageCode` decodes: three letters
+packed into 15 bits, or, as QuickTime writes it, a Macintosh language code
+below 0x400, where 0 is English and 11 Japanese. A field that names no
+language is left out: an unassigned Macintosh code, 0x7FFF (unspecified), or
+packed values that are not letters. Each `uuid` box at the top level, in `moov` or in
 `trak` gets one `Mp4UuidBoxDirectory`.
 
 ## What Java reads from QuickTime's side of the format
