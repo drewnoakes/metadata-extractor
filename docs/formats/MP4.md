@@ -94,7 +94,26 @@ QuickTime file gets:
 - `XMP_` wherever a file-level atom can be adds an XMP directory; Canon's `CNTH`
   gives `Mp4Directory` the date and time of its Exif thumbnail.
 - Text, subtitle and timecode tracks get the values of QuickTime's sample
-  descriptions and of the timecode media information atom (`tcmi`).
+  descriptions (entries of the formats `text`, `tx3g` and `tmcd`; an entry of
+  another format, such as `wvtt`, has other fields and is not read) and of the
+  timecode media information atom (`tcmi`).
+
+The boxes inside the first sample entry of a sound or video track are read for
+what they say about the stream. A sound track gets its maximum and average
+bitrate from the `esds` decoder configuration (also when QuickTime nests it in
+`wave`), a video track from `btrt`; a bitrate of 0 is left out. The lengths of
+the ES_Descriptor, of its DecoderConfigDescriptor and of the descriptors that
+follow in either are checked against the box and against each other. An `esds`
+with a descriptor that does not fit, with a length that does not end after four
+bytes, or that ends before its fields is reported and gives no bitrates.
+A protected entry (`enca`, `encv`, `enct`, `encs`, `drms`, `drmi`) of any kind
+of track is its own protection scheme
+(`Mp4MediaDirectory.TAG_PROTECTION_SCHEME`). In a sound or video entry
+`sinf/schm` names the scheme, such as `cenc` or `cbcs`, and the original format
+from `sinf/frma` replaces the entry type in the format tags. A protected text or
+system entry is not entered: where its boxes start depends on the original
+format, which is only known from inside them. Further sample entries of a track
+are not read.
 
 The location in `udta/©xyz` is an ISO 6709 string. Its latitude and longitude
 are read in all three forms, degrees (`+48.8577`), degrees and minutes
