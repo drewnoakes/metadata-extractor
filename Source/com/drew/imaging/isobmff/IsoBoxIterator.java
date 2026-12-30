@@ -266,6 +266,41 @@ public final class IsoBoxIterator
     }
 
     /**
+     * As {@link #payloadBytes}, for a box of known size, but a payload that the input ends inside
+     * of gives the bytes there are: the array is then shorter than the payload.
+     */
+    @NotNull
+    byte[] payloadBytesAvailable() throws IOException
+    {
+        IsoBox box = current();
+        payload();
+        BoundedSequentialReader payload = _payload;
+        byte[] untouched = payload.takeUntouched();
+        if (untouched != null)
+            return untouched;
+        long remaining = box.payloadSize - payload.getPosition();
+        if (remaining > Integer.MAX_VALUE)
+            throw new IOException("Box payload too large to read into memory: " + box.type);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        while (remaining > 0) {
+            int read = payload.getBytesUpTo(chunk, 0, (int) Math.min(chunk.length, remaining));
+            if (read == 0) {
+                try {
+                    bytes.write(payload.getByte());
+                    remaining--;
+                } catch (EOFException e) {
+                    break;
+                }
+            } else {
+                bytes.write(chunk, 0, read);
+                remaining -= read;
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    /**
      * Iterates the boxes inside the current box's payload, from wherever reading has got to.
      *
      * @throws IOException if that would nest deeper than {@link #MAX_DEPTH}
