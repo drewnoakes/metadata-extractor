@@ -122,6 +122,7 @@ public class RationalTest
         assertEquals(0, new Rational(0, 0).intValue());
         assertEquals(0L, new Rational(0, 0).longValue());
         assertTrue(new Rational(0, 0).isInteger());
+        assertTrue(new Rational(0, 1).equalsExact(new Rational(0, 0).getSimplifiedInstance()));
     }
 
     private static final int[] _primes =
