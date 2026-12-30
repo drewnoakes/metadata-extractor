@@ -15,12 +15,12 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging;
 
 import com.drew.imaging.mp3.MpegAudioTypeChecker;
+import com.drew.imaging.ebml.EbmlTypeChecker;
 import com.drew.imaging.quicktime.QuickTimeTypeChecker;
 import com.drew.imaging.riff.RiffTypeChecker;
 import com.drew.lang.ByteTrie;
@@ -29,6 +29,7 @@ import com.drew.lang.annotations.Nullable;
 
 import java.io.InputStream;
 import java.io.IOException;
+import java.util.Arrays;
 
 /**
  * Examines a file's first bytes and estimates the file's type.
@@ -36,15 +37,16 @@ import java.io.IOException;
 public class FileTypeDetector
 {
     private final static ByteTrie<FileType> _root;
-    private final static TypeChecker[] _fixedCheckers;
+    private final static TypeChecker[] _typeCheckers;
     private final static int _bytesNeeded;
 
     static
     {
-        _fixedCheckers = new TypeChecker[] {
+        _typeCheckers = new TypeChecker[] {
             new QuickTimeTypeChecker(),
             new RiffTypeChecker(),
-            new MpegAudioTypeChecker()
+            new MpegAudioTypeChecker(),
+            new EbmlTypeChecker()
         };
 
         _root = new ByteTrie<FileType>();
@@ -55,6 +57,8 @@ public class FileTypeDetector
         _root.addPath(FileType.Jpeg, new byte[]{(byte)0xff, (byte)0xd8});
         _root.addPath(FileType.Tiff, "II".getBytes(), new byte[]{0x2a, 0x00});
         _root.addPath(FileType.Tiff, "MM".getBytes(), new byte[]{0x00, 0x2a});
+        _root.addPath(FileType.Tiff, "II".getBytes(), new byte[]{0x2b, 0x00}); // BigTIFF
+        _root.addPath(FileType.Tiff, "MM".getBytes(), new byte[]{0x00, 0x2b}); // BigTIFF
         _root.addPath(FileType.Psd, "8BPS".getBytes());
         _root.addPath(FileType.Png, new byte[]{(byte)0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52});
         _root.addPath(FileType.Bmp, "BM".getBytes()); // Standard Bitmap Windows and OS/2
@@ -107,9 +111,9 @@ public class FileTypeDetector
         _root.addPath(FileType.Zip, "PK".getBytes());
 
         int bytesNeeded = _root.getMaxDepth();
-        for (TypeChecker fixedChecker : _fixedCheckers) {
-            if (fixedChecker.getByteCount() > bytesNeeded)
-                bytesNeeded = fixedChecker.getByteCount();
+        for (TypeChecker checker : _typeCheckers) {
+            if (checker.getByteCount() > bytesNeeded)
+                bytesNeeded = checker.getByteCount();
         }
         _bytesNeeded = bytesNeeded;
     }
@@ -126,7 +130,7 @@ public class FileTypeDetector
      * return the stream to the position at which it was provided
      * to this method once completed.
      * <p>
-     * Requires the stream to contain at least eight bytes.
+     * Returns {@link FileType#Unknown} if no signature matches the available bytes.
      *
      * @throws IOException if the stream does not support mark/reset.
      */
@@ -144,7 +148,7 @@ public class FileTypeDetector
      * return the stream to the position at which it was provided
      * to this method once completed.
      * <p>
-     * Requires the stream to contain at least eight bytes.
+     * Returns {@link FileType#Unknown} if no signature matches the available bytes.
      *
      * @param filePath The file path or file name of the file, if available. Only the extension is used.
      * @throws IOException if the stream does not support mark/reset.
@@ -179,12 +183,13 @@ public class FileTypeDetector
             return filePath == null ? fileType : tryDisambiguate(fileType, filePath);
         }
 
-        for (TypeChecker checker : _fixedCheckers) {
-            if (offset >= checker.getByteCount()) {
-                fileType = checker.checkType(bytes);
-                if (fileType != FileType.Unknown)
-                    return fileType;
-            }
+        if (offset < bytes.length)
+            bytes = Arrays.copyOf(bytes, offset);
+
+        for (TypeChecker checker : _typeCheckers) {
+            fileType = checker.checkType(bytes, inputStream);
+            if (fileType != FileType.Unknown)
+                return fileType;
         }
 
         return fileType;

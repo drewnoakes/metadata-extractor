@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.heif.boxes;
@@ -36,7 +35,7 @@ public class AuxiliaryTypeProperty extends FullBox
     {
         super(reader, box);
 
-        auxType = getZeroTerminatedString((int)box.size - 12, reader);
+        auxType = getZeroTerminatedString((int)box.size - box.headerSize - 4, reader);
         // auxSubtype
     }
 

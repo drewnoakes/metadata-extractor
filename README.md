@@ -1,7 +1,7 @@
-![metadata-extractor logo](https://cdn.rawgit.com/drewnoakes/metadata-extractor/master/Resources/metadata-extractor-logo.svg)
+![metadata-extractor logo](https://raw.githubusercontent.com/drewnoakes/metadata-extractor/main/Resources/metadata-extractor-logo.svg)
 
 [![metadata-extractor build status](https://github.com/drewnoakes/metadata-extractor/actions/workflows/maven.yml/badge.svg)](https://github.com/drewnoakes/metadata-extractor/actions/workflows/maven.yml)
-[![Maven Central](https://img.shields.io/maven-central/v/com.drewnoakes/metadata-extractor.svg?maxAge=2592000)](https://mvnrepository.com/artifact/com.drewnoakes/metadata-extractor)
+[![Maven Central](https://img.shields.io/maven-central/v/com.drewnoakes/metadata-extractor.svg?maxAge=86400)](https://mvnrepository.com/artifact/com.drewnoakes/metadata-extractor)
 [![Donate](https://img.shields.io/badge/paypal-donate-yellow.svg)](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=TNXDJKCDV5Z2C&lc=GB&item_name=Drew%20Noakes&item_number=metadata%2dextractor&no_note=0&cn=Add%20a%20message%20%28optional%29%3a&no_shipping=1&currency_code=GBP&bn=PP%2dDonationsBF%3abtn_donateCC_LG%2egif%3aNonHosted)
 
 _metadata-extractor_ is a Java library for reading metadata from media files.
@@ -20,6 +20,9 @@ The easiest way is to install the library via its [Maven package](http://search.
 
 Alternatively, download it from the [releases page](https://github.com/drewnoakes/metadata-extractor/releases).
 
+The library targets Java 8. On Android versions below API 24, enable Java 8 interface
+method desugaring to support the default method on `TiffHandler`.
+
 ## Usage
 
 ```java
@@ -31,9 +34,13 @@ With that `Metadata` instance, you can [iterate or query](https://github.com/dre
 
 ## Features
 
+See the [format documentation](docs/formats) for
+format-specific behavior, limitations, and references.
+
 The library understands several formats of metadata, many of which may be present in a single image:
 
 * [Exif](https://en.wikipedia.org/wiki/Exchangeable_image_file_format)
+* [GeoTIFF](https://www.ogc.org/standard/geotiff/) coordinate reference systems and georeferencing metadata
 * [IPTC](https://en.wikipedia.org/wiki/IPTC)
 * [XMP](https://en.wikipedia.org/wiki/Extensible_Metadata_Platform)
 * [JFIF / JFXX](https://en.wikipedia.org/wiki/JPEG_File_Interchange_Format)
@@ -49,11 +56,12 @@ The library understands several formats of metadata, many of which may be presen
 * [PCX](https://en.wikipedia.org/wiki/PCX) properties
 * [QuickTime](https://en.wikipedia.org/wiki/QuickTime_File_Format) properties
 * [MP4](https://en.wikipedia.org/wiki/MPEG-4_Part_14) properties
+* [Matroska](https://www.matroska.org/) and [WebM](https://www.webmproject.org/) properties and tags
 
 It will process files of type:
 
 * JPEG
-* TIFF
+* TIFF (including BigTIFF)
 * WebP
 * WAV
 * AVI
@@ -66,9 +74,12 @@ It will process files of type:
 * PCX
 * QuickTime
 * MP4
+* Matroska (MKV, MKA, MKS & MK3D)
+* WebM
 * Camera Raw
   * NEF (Nikon)
   * CR2 (Canon)
+  * CR3 (Canon)
   * ORF (Olympus)
   * ARW (Sony)
   * RW2 (Panasonic)
@@ -117,7 +128,7 @@ An easier way to help is to contribute to the [sample image file library](https:
 
 ## Credits
 
-This library is developed by [Drew Noakes](https://drewnoakes.com/code/exif/).
+This library is developed by [Drew Noakes](https://github.com/drewnoakes).
 
 Thanks are due to the many [users](https://github.com/drewnoakes/metadata-extractor/wiki/UsedBy) who sent in suggestions, bug reports,
 [sample images](https://github.com/drewnoakes/metadata-extractor-images/wiki) from their cameras as well as encouragement.
@@ -133,5 +144,4 @@ Wherever possible, they have been credited in the source code and commit logs.
 
 More information about this project is available at:
 
-* https://drewnoakes.com/code/exif/
 * https://github.com/drewnoakes/metadata-extractor/

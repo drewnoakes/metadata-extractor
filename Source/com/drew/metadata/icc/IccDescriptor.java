@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 
@@ -85,6 +84,10 @@ public class IccDescriptor extends TagDescriptor<IccDirectory>
             int iccTagType = reader.getInt32(0);
             switch (iccTagType) {
                 case ICC_TAG_TYPE_TEXT:
+                    if (bytes.length < 9) {
+                        throw new BufferBoundsException(8, bytes.length - 8 - 1, bytes.length);
+                    }
+
                     try {
                         return new String(bytes, 8, bytes.length - 8 - 1, "ASCII");
                     } catch (UnsupportedEncodingException ex) {
@@ -93,7 +96,7 @@ public class IccDescriptor extends TagDescriptor<IccDirectory>
                 case ICC_TAG_TYPE_DESC:
                     int stringLength = reader.getInt32(8);
 
-                    if (stringLength < 0 || stringLength > (bytes.length - 12)) {
+                    if (stringLength < 1 || stringLength > (bytes.length - 12)) {
                         throw new BufferBoundsException(12, stringLength, bytes.length);
                     }
 
@@ -197,6 +200,11 @@ public class IccDescriptor extends TagDescriptor<IccDirectory>
                         String str = IccReader.getStringFromInt32(reader.getInt32(16 + i * 12));
                         int len = reader.getInt32(16 + i * 12 + 4);
                         int ofs = reader.getInt32(16 + i * 12 + 8);
+
+                        if (ofs < 0 || len < 0 || ofs > bytes.length - len) {
+                            throw new BufferBoundsException(ofs, len, bytes.length);
+                        }
+
                         String name;
                         try {
                             name = new String(bytes, ofs, len, "UTF-16BE");
@@ -234,21 +242,17 @@ public class IccDescriptor extends TagDescriptor<IccDirectory>
     public static String formatDoubleAsString(double value, int precision, boolean zeroes)
     {
         if (precision < 1)
-            return "" + Math.round(value);
-        long intPart = Math.abs((long)value);
-        long rest = (int)Math.round((Math.abs(value) - intPart) * Math.pow(10, precision));
-        long restKept = rest;
-        String res = "";
-        byte cour;
-        for (int i = precision; i > 0; i--) {
-            cour = (byte)(Math.abs(rest % 10));
-            rest /= 10;
-            if (res.length() > 0 || zeroes || cour != 0 || i == 1)
-                res = cour + res;
+            return String.valueOf(Math.round(value));
+        String formatted = String.format("%." + precision + "f", value);
+        if (zeroes)
+            return formatted;
+        // Strip trailing zeros, keeping at least one decimal place
+        int dotIndex = formatted.indexOf('.');
+        int end = formatted.length();
+        while (end > dotIndex + 2 && formatted.charAt(end - 1) == '0') {
+            end--;
         }
-        intPart += rest;
-        boolean isNegative = ((value < 0) && (intPart != 0 || restKept != 0));
-        return (isNegative ? "-" : "") + intPart + "." + res;
+        return formatted.substring(0, end);
     }
 
     @Nullable

@@ -1,5 +1,5 @@
 /*
- * Copyright 2002-2019 Drew Noakes and contributors
+ * Copyright 2002-2024 Drew Noakes and contributors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -15,140 +15,115 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging;
 
+import com.drew.imaging.mp3.MpegAudioTypeChecker;
+import com.drew.imaging.quicktime.QuickTimeTypeChecker;
+import com.drew.imaging.riff.RiffTypeChecker;
 import org.junit.Test;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 
-import static org.junit.Assert.*;
+import static org.junit.Assert.assertEquals;
 
 /**
  * @author Drew Noakes https://drewnoakes.com
  */
 public class FileTypeDetectorTest
 {
-    @Test
-    public void testDetectFileTypeWithEmptyStream() throws IOException
+    /** Builds an ISO base media file header: a 4-byte big-endian box size followed by a 4-byte box type. */
+    private static byte[] box(int size, String type, String remainder)
     {
-        ByteArrayInputStream inputStream = new ByteArrayInputStream(new byte[0]);
-        inputStream.mark(1000);  // Mark supported
-        
-        FileType fileType = FileTypeDetector.detectFileType(inputStream);
-        assertEquals(FileType.Unknown, fileType);
+        byte[] tail = remainder.getBytes(com.drew.lang.Charsets.ISO_8859_1);
+        byte[] bytes = new byte[8 + tail.length];
+        bytes[0] = (byte) (size >>> 24);
+        bytes[1] = (byte) (size >>> 16);
+        bytes[2] = (byte) (size >>> 8);
+        bytes[3] = (byte) size;
+        System.arraycopy(type.getBytes(com.drew.lang.Charsets.ISO_8859_1), 0, bytes, 4, 4);
+        System.arraycopy(tail, 0, bytes, 8, tail.length);
+        return bytes;
+    }
+
+    private static FileType detect(byte[] bytes) throws IOException
+    {
+        return FileTypeDetector.detectFileType(new BufferedInputStream(new ByteArrayInputStream(bytes)));
     }
 
     @Test
-    public void testDetectFileTypeWithSingleByte() throws IOException
+    public void testDetectQuickTimeWithFtypBrand() throws Exception
     {
-        ByteArrayInputStream inputStream = new ByteArrayInputStream(new byte[]{(byte)0xFF});
-        
-        FileType fileType = FileTypeDetector.detectFileType(inputStream);
-        assertEquals(FileType.Unknown, fileType);
+        // Branded QuickTime, e.g. produced by tools that write a leading 'ftyp' box.
+        assertEquals(FileType.QuickTime, detect(box(0x14, "ftyp", "qt  \0\0\0\0")));
     }
 
     @Test
-    public void testDetectFileTypeWithSmallArray() throws IOException
+    public void testDetectMp4AndHeifByFtypBrand() throws Exception
     {
-        // Test with only 2 bytes - should not cause ArrayIndexOutOfBoundsException
-        ByteArrayInputStream inputStream = new ByteArrayInputStream(new byte[]{(byte)0xFF, (byte)0xE0});
-        
-        FileType fileType = FileTypeDetector.detectFileType(inputStream);
-        assertEquals(FileType.Unknown, fileType);
+        // The 'ftyp' branch must keep disambiguating MP4 and HEIF by major brand.
+        assertEquals(FileType.Mp4, detect(box(0x18, "ftyp", "isom\0\0\0\0")));
+        assertEquals(FileType.Heif, detect(box(0x18, "ftyp", "heic\0\0\0\0")));
     }
 
     @Test
-    public void testDetectFileTypeWithPartialQuickTimeData() throws IOException
+    public void testDetectQuickTimeWithoutFtypBox() throws Exception
     {
-        // Test with partial QuickTime data (needs 12 bytes but only provide 8)
-        byte[] bytes = new byte[]{0x00, 0x00, 0x00, 0x20, 'f', 't', 'y', 'p'};
-        ByteArrayInputStream inputStream = new ByteArrayInputStream(bytes);
-        
-        FileType fileType = FileTypeDetector.detectFileType(inputStream);
-        assertEquals(FileType.Unknown, fileType);
+        // Classic QuickTime .mov recordings (e.g. Apple Live Photo videos) omit the
+        // 'ftyp' box and begin with a top-level atom instead. These must not be
+        // reported as Unknown, otherwise ImageMetadataReader refuses to parse them.
+        assertEquals(FileType.QuickTime, detect(box(0x08, "wide", "")));
+        assertEquals(FileType.QuickTime, detect(box(0x08, "wide", "\0\0\0\0mdat")));
+        assertEquals(FileType.QuickTime, detect(box(0x08, "mdat", "\0\0\0\0moov")));
+        assertEquals(FileType.QuickTime, detect(box(0x6c, "moov", "\0\0\0\0mvhd")));
+        assertEquals(FileType.QuickTime, detect(box(0x08, "free", "\0\0\0\0mdat")));
+        assertEquals(FileType.QuickTime, detect(box(0x08, "skip", "\0\0\0\0mdat")));
+        assertEquals(FileType.QuickTime, detect(box(0x08, "pnot", "\0\0\0\0mdat")));
     }
 
     @Test
-    public void testDetectFileTypeWithPartialRiffData() throws IOException
+    public void testUnknownWhenNoRecognisedHeader() throws Exception
     {
-        // Test with partial RIFF data (needs 12 bytes but only provide 8)
-        byte[] bytes = new byte[]{'R', 'I', 'F', 'F', 0x00, 0x00, 0x00, 0x00};
-        ByteArrayInputStream inputStream = new ByteArrayInputStream(bytes);
-        
-        FileType fileType = FileTypeDetector.detectFileType(inputStream);
-        assertEquals(FileType.Unknown, fileType);
+        assertEquals(FileType.Unknown, detect(box(0x08, "junk", "\0\0\0\0junk")));
     }
 
     @Test
-    public void testDetectFileTypeWithPartialMpegData() throws IOException
+    public void testTruncatedHeaders() throws IOException
     {
-        // Test with partial MPEG data (needs 3 bytes but only provide 2)
-        byte[] bytes = new byte[]{(byte)0xFF, (byte)0xFB};
-        ByteArrayInputStream inputStream = new ByteArrayInputStream(bytes);
-        
-        FileType fileType = FileTypeDetector.detectFileType(inputStream);
-        assertEquals(FileType.Unknown, fileType);
+        assertEquals(FileType.Unknown, detect(new byte[0]));
+        assertEquals(FileType.Unknown, detect(new byte[]{(byte)0xFF}));
+        assertTruncatedHeader(new QuickTimeTypeChecker(), box(0x14, "ftyp", "qt "));
+        assertTruncatedHeader(new RiffTypeChecker(), new byte[]{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V'});
+        assertTruncatedHeader(new MpegAudioTypeChecker(), new byte[]{(byte)0xFF, (byte)0xFB});
+    }
+
+    private static void assertTruncatedHeader(TypeChecker checker, byte[] bytes) throws IOException
+    {
+        assertEquals(FileType.Unknown, detect(bytes));
+        assertEquals(FileType.Unknown, checker.checkType(bytes));
     }
 
     @Test
-    public void testDetectValidJpegFile() throws IOException
+    public void testDetectCompleteShortSignatures() throws IOException
     {
-        // Valid JPEG header
-        byte[] bytes = new byte[]{(byte)0xFF, (byte)0xD8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-        ByteArrayInputStream inputStream = new ByteArrayInputStream(bytes);
-        
-        FileType fileType = FileTypeDetector.detectFileType(inputStream);
-        assertEquals(FileType.Jpeg, fileType);
-    }
-
-    @Test
-    public void testDetectValidQuickTimeFile() throws IOException
-    {
-        // Valid QuickTime header with sufficient bytes
-        byte[] bytes = new byte[]{0x00, 0x00, 0x00, 0x20, 'f', 't', 'y', 'p', 'q', 't', ' ', ' '};
-        ByteArrayInputStream inputStream = new ByteArrayInputStream(bytes);
-        
-        FileType fileType = FileTypeDetector.detectFileType(inputStream);
-        assertEquals(FileType.QuickTime, fileType);
-    }
-
-    @Test
-    public void testDetectValidRiffWaveFile() throws IOException
-    {
-        // Valid RIFF WAVE header with sufficient bytes
-        byte[] bytes = new byte[]{'R', 'I', 'F', 'F', 0x00, 0x00, 0x00, 0x00, 'W', 'A', 'V', 'E'};
-        ByteArrayInputStream inputStream = new ByteArrayInputStream(bytes);
-        
-        FileType fileType = FileTypeDetector.detectFileType(inputStream);
-        assertEquals(FileType.Wav, fileType);
-    }
-
-    @Test
-    public void testDetectValidMp3File() throws IOException
-    {
-        // Valid MP3 header with sufficient bytes
-        byte[] bytes = new byte[]{(byte)0xFF, (byte)0xFB, (byte)0x90, 0x00, 0x00, 0x00, 0x00, 0x00};
-        ByteArrayInputStream inputStream = new ByteArrayInputStream(bytes);
-        
-        FileType fileType = FileTypeDetector.detectFileType(inputStream);
-        assertEquals(FileType.Mp3, fileType);
+        assertEquals(FileType.Jpeg, detect(new byte[]{(byte)0xFF, (byte)0xD8}));
+        assertEquals(FileType.QuickTime, detect(box(0x14, "ftyp", "qt  ")));
+        assertEquals(FileType.Wav, detect(new byte[]{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E'}));
+        assertEquals(FileType.Mp3, detect(new byte[]{(byte)0xFF, (byte)0xFB, (byte)0x90}));
     }
 
     @Test(expected = IOException.class)
-    public void testDetectFileTypeWithNonMarkableStream() throws IOException
+    public void testDetectWithNonMarkableStream() throws IOException
     {
-        // Create a non-markable stream
-        ByteArrayInputStream inputStream = new ByteArrayInputStream(new byte[]{(byte)0xFF, (byte)0xD8}) {
+        FileTypeDetector.detectFileType(new ByteArrayInputStream(new byte[]{(byte)0xFF, (byte)0xD8}) {
             @Override
-            public boolean markSupported() {
+            public boolean markSupported()
+            {
                 return false;
             }
-        };
-        
-        FileTypeDetector.detectFileType(inputStream);
+        });
     }
 }

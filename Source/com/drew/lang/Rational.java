@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 
@@ -206,6 +205,8 @@ public class Rational extends java.lang.Number implements Comparable<Rational>, 
     @NotNull
     public String toString()
     {
+        if (_denominator < 0)
+            return (-_numerator) + "/" + (-_denominator);
         return _numerator + "/" + _denominator;
     }
 

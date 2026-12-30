@@ -15,18 +15,19 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging;
 
 import com.drew.imaging.avi.AviMetadataReader;
 import com.drew.imaging.bmp.BmpMetadataReader;
+import com.drew.imaging.cr3.Cr3MetadataReader;
 import com.drew.imaging.eps.EpsMetadataReader;
 import com.drew.imaging.gif.GifMetadataReader;
 import com.drew.imaging.heif.HeifMetadataReader;
 import com.drew.imaging.ico.IcoMetadataReader;
 import com.drew.imaging.jpeg.JpegMetadataReader;
+import com.drew.imaging.ebml.EbmlMetadataReader;
 import com.drew.imaging.mp3.Mp3MetadataReader;
 import com.drew.imaging.mp4.Mp4MetadataReader;
 import com.drew.imaging.quicktime.QuickTimeMetadataReader;
@@ -194,6 +195,8 @@ public class ImageMetadataReader
                 return AviMetadataReader.readMetadata(inputStream);
             case Wav:
                 return WavMetadataReader.readMetadata(inputStream);
+            case Crx:
+                return Cr3MetadataReader.readMetadata(inputStream);
             case QuickTime:
                 return QuickTimeMetadataReader.readMetadata(inputStream);
             case Mp4:
@@ -205,6 +208,10 @@ public class ImageMetadataReader
             case Heif:
             case Avif:
                 return HeifMetadataReader.readMetadata(inputStream);
+            case Mkv:
+            case Webm:
+            case Ebml:
+                return EbmlMetadataReader.readMetadata(inputStream);
             case Unknown:
                 throw new ImageProcessingException("File format could not be determined");
             default:
@@ -294,8 +301,8 @@ public class ImageMetadataReader
                 System.out.println();
                 System.out.printf("# %s - %s%n", make, model);
                 System.out.println();
-                System.out.printf("<a href=\"https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/master/%s\">%n", urlName);
-                System.out.printf("<img src=\"https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/master/%s\" width=\"300\"/><br/>%n", urlName);
+                System.out.printf("<a href=\"https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/main/%s\">%n", urlName);
+                System.out.printf("<img src=\"https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/main/%s\" width=\"300\"/><br/>%n", urlName);
                 System.out.println(fileName);
                 System.out.println("</a>");
                 System.out.println();

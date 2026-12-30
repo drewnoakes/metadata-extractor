@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging.mp3;
@@ -54,7 +53,7 @@ public class MpegAudioTypeChecker implements TypeChecker
     {
         if (bytes.length < getByteCount())
             return FileType.Unknown;
-            
+
         // MPEG audio requires the first 11 bits to be set
         if (bytes[0] != (byte)0xFF || (bytes[1] & 0xE0) != 0xE0)
             return FileType.Unknown;

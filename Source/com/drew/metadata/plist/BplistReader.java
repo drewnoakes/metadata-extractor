@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.plist;
@@ -70,25 +69,40 @@ public class BplistReader
 
         final ArrayList<Object> objects = new ArrayList<Object>();
         final Trailer trailer = readTrailer(bplist);
+        final int trailerOffset = bplist.length - Trailer.STRUCT_SIZE;
+
+        if (trailer.offsetIntSize != 1 && trailer.offsetIntSize != 2 &&
+            trailer.offsetIntSize != 4 && trailer.offsetIntSize != 8)
+            throw new IOException("Invalid bplist offset integer size");
+        if (trailer.offsetTableOffset < BPLIST_HEADER.length || trailer.offsetTableOffset > trailerOffset)
+            throw new IOException("Invalid bplist offset table position");
+        if (trailer.numObjects <= 0 ||
+            trailer.numObjects > (trailerOffset - trailer.offsetTableOffset) / trailer.offsetIntSize)
+            throw new IOException("Invalid bplist object count");
+        if (trailer.topObject < 0 || trailer.topObject >= trailer.numObjects)
+            throw new IOException("Invalid bplist top object");
 
         // List out the pointers
-        SequentialByteArrayReader reader = new SequentialByteArrayReader(bplist, (int)(trailer.offsetTableOffset + trailer.topObject));
+        SequentialByteArrayReader reader = new SequentialByteArrayReader(bplist, (int)trailer.offsetTableOffset);
         int[] offsets = new int[(int)trailer.numObjects];
-        for (long i = 0; i < trailer.numObjects; i++) {
-            if (trailer.offsetIntSize == 1) {
-                offsets[(int)i] = reader.getByte();
-            } else if (trailer.offsetIntSize == 2) {
-                offsets[(int)i] = reader.getUInt16();
-            }
+        for (int i = 0; i < offsets.length; i++) {
+            long offset = 0;
+            for (int j = 0; j < trailer.offsetIntSize; j++)
+                offset = (offset << 8) | reader.getUInt8();
+            if (offset < BPLIST_HEADER.length || offset >= trailer.offsetTableOffset)
+                throw new IOException("Invalid bplist object offset");
+            offsets[i] = (int)offset;
         }
 
+        // Each object is copied, so objects that share bytes could otherwise use far more memory than the bplist.
+        long objectByteCount = 0;
         for (int i = 0; i < offsets.length; i++) {
             reader = new SequentialByteArrayReader(bplist, offsets[i]);
             byte marker = reader.getByte();
             int objectFormat = marker >> 4 & 0x0F;
             switch (objectFormat) {
                 case 0x0D:    // dict
-                    handleDict(i, marker, reader, objects);
+                    handleDict(i, marker, reader, objects, offsets.length);
                     break;
                 case 0x05:    // string (ASCII)
                     int charCount = marker & 0x0F;
@@ -103,6 +117,9 @@ public class BplistReader
                 default:
                     throw new IOException("Un-handled objectFormat encountered");
             }
+            objectByteCount += reader.getPosition() - offsets[i];
+            if (objectByteCount > trailer.offsetTableOffset - BPLIST_HEADER.length)
+                throw new IOException("bplist objects exceed object data size");
         }
 
         return new PropertyListResults(objects, trailer);
@@ -119,10 +136,12 @@ public class BplistReader
             objects.add(objectIndex, reader.getUInt32());
         } else if (objectSize == 8) {
             objects.add(objectIndex, reader.getInt64());
+        } else {
+            throw new IOException("Unsupported bplist integer size");
         }
     }
 
-    private static void handleDict(final int objectIndex, final byte marker, final SequentialByteArrayReader reader, final ArrayList<Object> objects) throws IOException
+    private static void handleDict(final int objectIndex, final byte marker, final SequentialByteArrayReader reader, final ArrayList<Object> objects, final int objectCount) throws IOException
     {
         // Using linked map preserves the key order
         LinkedHashMap<Byte, Byte> map = new LinkedHashMap<Byte, Byte>();
@@ -130,13 +149,22 @@ public class BplistReader
         byte[] keyRefs = new byte[dictEntries];
 
         for (int j = 0; j < dictEntries; j++) {
-            keyRefs[j] = reader.getByte();
+            keyRefs[j] = readObjectRef(reader, objectCount);
         }
         for (int j = 0; j < dictEntries; j++) {
-            map.put(keyRefs[j], reader.getByte());
+            map.put(keyRefs[j], readObjectRef(reader, objectCount));
         }
 
         objects.add(objectIndex, map);
+    }
+
+    private static byte readObjectRef(final SequentialByteArrayReader reader, final int objectCount) throws IOException
+    {
+        // Refs are held as signed bytes, so those above 127 are not supported
+        byte ref = reader.getByte();
+        if (ref < 0 || ref >= objectCount)
+            throw new IOException("Invalid bplist object reference");
+        return ref;
     }
 
     private static void handleData(final int objectIndex, final byte marker, final SequentialByteArrayReader reader, final ArrayList<Object> objects) throws IOException
@@ -145,14 +173,16 @@ public class BplistReader
         if (byteCount == 0x0F) {
             byte sizeMarker = reader.getByte();
             if ((sizeMarker >> 4 & 0x0F) != 1) {
-                throw new IllegalArgumentException("Invalid size marker");
+                throw new IOException("Invalid size marker");
             }
 
             int objectSizeWidth = (int)Math.pow(2, sizeMarker & 0x0F);
             if (objectSizeWidth == 1) {
-                byteCount = reader.getInt8();
+                byteCount = reader.getUInt8();
             } else if (objectSizeWidth == 2) {
                 byteCount = reader.getUInt16();
+            } else {
+                throw new IOException("Unsupported bplist data size width");
             }
         }
 
@@ -237,6 +267,8 @@ public class BplistReader
      */
     private static Trailer readTrailer(byte[] bplist) throws IOException
     {
+        if (bplist.length < BPLIST_HEADER.length + Trailer.STRUCT_SIZE)
+            throw new IOException("Truncated bplist trailer");
         SequentialByteArrayReader reader = new SequentialByteArrayReader(bplist, bplist.length - Trailer.STRUCT_SIZE);
         reader.skip(5L);    // Skip the 5-byte _unused values
         reader.skip(1L);    // Skip 1-byte sort version
