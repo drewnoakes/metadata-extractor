@@ -12,6 +12,17 @@ code alone is not enough to identify a payload's meaning.
   `Source/com/drew/imaging/isobmff/`. Directories are in
   `Source/com/drew/metadata/mp4/`. The registered paths choose which boxes and
   containers are read; the handler type of a track controls media parsing.
+  `Mp4MetadataReader.readMetadata(IsoInput)` takes a stream, a file, or a
+  `RandomAccessReader`; `ImageMetadataReader.readMetadata(File)` reads MP4 as a
+  file. Sample data that `IsoSamples` asks for from an `mdat` before `moov` is
+  read by position from a file, each sample up to
+  `IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD` (64 MiB), and from a stream only
+  while the top-level boxes before `moov` fit that limit together. Either way
+  the samples are handed over in input order, also when `moov` lies between
+  two `mdat` boxes, and a reader that stops the walk gets no further samples. A
+  file that ends inside a box is read like a stream that does: what the box
+  holds up to there is read, and the end is reported. That also holds for a box
+  kept in memory, which gives the samples it holds.
 - .NET: MP4 metadata is read by
   `MetadataExtractor/Formats/QuickTime/QuickTimeMetadataReader.cs`.
   `MetadataExtractor/Formats/Iso14496/` contains box infrastructure used by the
