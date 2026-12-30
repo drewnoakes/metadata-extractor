@@ -121,6 +121,22 @@ public class QuickTimeDataHandler extends QuickTimeMetadataHandler
                 case 27:
                     directory.setByteArray(tag, reader.getBytes(length));
                     break;
+                case 21:
+                    // Big-endian signed integer of 1, 2, 3, 4 or 8 bytes
+                    if (length == 8) {
+                        directory.setLong(tag, reader.getInt64());
+                        break;
+                    }
+                    if (length < 1 || length > 4) {
+                        directory.addError("Invalid signed integer size: " + length);
+                        break;
+                    }
+                    int signedValue = reader.getInt8();
+                    for (int i = 1; i < length; i++) {
+                        signedValue = (signedValue << 8) | reader.getUInt8();
+                    }
+                    directory.setInt(tag, signedValue);
+                    break;
                 case 22:
                     if (length > 4) {
                         directory.addError("Integer size too large: " + length);

@@ -167,11 +167,7 @@ final class Mp4Readers
             if (type.equals("©xyz")) {
                 int length = payload.getUInt16();
                 payload.skip(2);
-                Matcher matcher = COORDINATES.matcher(payload.getString(length, "UTF-8"));
-                if (matcher.find()) {
-                    directory.setDouble(Mp4Directory.TAG_LATITUDE, Double.parseDouble(matcher.group(1)));
-                    directory.setDouble(Mp4Directory.TAG_LONGITUDE, Double.parseDouble(matcher.group(2)));
-                }
+                readLocation(payload.getString(length, "UTF-8"), directory);
             } else if (type.equals("data")) {
                 IsoBoxContext item = box.parent();
                 if (item.get(FirstValue.class) != null)
@@ -628,7 +624,48 @@ final class Mp4Readers
             media.setFloat(Mp4VideoDirectory.TAG_FRAME_RATE, (float) header.timeScale / ((float) header.duration / sampleCount));
     }
 
-    private static final Pattern COORDINATES = Pattern.compile("([+-]\\d+\\.\\d+)([+-]\\d+\\.\\d+)");
+    /** ISO 6709 Annex H: latitude, longitude and an optional altitude, each signed; the string ends with a slash. */
+    private static final Pattern COORDINATES = Pattern.compile("([+-]\\d+(?:[.,]\\d+)?)([+-]\\d+(?:[.,]\\d+)?)([+-]\\d+(?:[.,]\\d+)?)?");
+
+    /**
+     * Sets the latitude, longitude and altitude of an ISO 6709 string such as
+     * {@code +48.8577+002.2950+035.000/}. Latitude and longitude are degrees, degrees and
+     * minutes, or degrees, minutes and seconds, told apart by the digits before the point: two
+     * (three for longitude) for degrees alone, two more for minutes, four more for seconds. The
+     * decimal marker is a point or a comma. A file's first location is kept whole: a later one
+     * replaces none of its values, as it could not take back an altitude it does not have.
+     */
+    static void readLocation(@NotNull String iso6709, @NotNull Mp4Directory directory)
+    {
+        if (directory.containsTag(Mp4Directory.TAG_LATITUDE))
+            return;
+        Matcher matcher = COORDINATES.matcher(iso6709);
+        if (!matcher.find())
+            return;
+        directory.setDouble(Mp4Directory.TAG_LATITUDE, angle(matcher.group(1).replace(',', '.'), 2));
+        directory.setDouble(Mp4Directory.TAG_LONGITUDE, angle(matcher.group(2).replace(',', '.'), 3));
+        if (matcher.group(3) != null)
+            directory.setDouble(Mp4Directory.TAG_ALTITUDE, Double.parseDouble(matcher.group(3).replace(',', '.')));
+    }
+
+    private static double angle(@NotNull String token, int degreeDigits)
+    {
+        int point = token.indexOf('.');
+        String whole = point < 0 ? token.substring(1) : token.substring(1, point);
+        String fraction = point < 0 ? "" : token.substring(point);
+        double value;
+        if (whole.length() == degreeDigits + 2) {
+            value = Integer.parseInt(whole.substring(0, degreeDigits))
+                + Double.parseDouble(whole.substring(degreeDigits) + fraction) / 60;
+        } else if (whole.length() == degreeDigits + 4) {
+            value = Integer.parseInt(whole.substring(0, degreeDigits))
+                + Integer.parseInt(whole.substring(degreeDigits, degreeDigits + 2)) / 60.0
+                + Double.parseDouble(whole.substring(degreeDigits + 2) + fraction) / 3600;
+        } else {
+            value = Double.parseDouble(whole + fraction);
+        }
+        return token.charAt(0) == '-' ? -value : value;
+    }
 
     /** A Windows {@code Xtra} box: properties of the Windows file properties dialog, as UTF-16LE strings. */
     private static void readXtra(@NotNull SequentialReader reader, long length, @NotNull Mp4Directory directory) throws IOException
