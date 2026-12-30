@@ -402,7 +402,7 @@ public final class IsoBoxReaders
                 IsoBoxContext context = new IsoBoxContext(parent, box);
                 IsoBoxContext.Retained kept;
                 try {
-                    kept = new IsoBoxContext.Retained(context, boxes.payloadBytes());
+                    kept = new IsoBoxContext.Retained(context, boxes.payloadBytesAvailable());
                 } catch (IOException e) {
                     report(context, "Error reading box '" + box.type + "': " + e.getMessage(), e);
                     return;
@@ -415,7 +415,7 @@ public final class IsoBoxReaders
                             return;
                         if (kept.covers(range.offset, range.length))
                             kept.serve(range);
-                        else
+                        else if (kept.bytes.length == box.payloadSize)
                             context.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) runs past the end of '" + box.type + "'; skipped");
                     }
                 }
@@ -430,14 +430,15 @@ public final class IsoBoxReaders
         }
 
         /**
-         * Whether to keep {@code box}: a top-level box of known size, while a locating box is still
-         * to come, the input cannot be read by position, and the boxes kept stay within the buffer
-         * limit together. {@code free} and {@code skip} carry nothing by definition.
+         * Whether to keep {@code box}: a top-level box of known size that an array can hold, while a
+         * locating box is still to come, the input cannot be read by position, and the boxes kept
+         * stay within the buffer limit together. {@code free} and {@code skip} carry nothing by
+         * definition. A box the input ends inside of is kept as far as it goes.
          */
         private boolean keeps(IsoBoxContext root, IsoBoxContext parent, IsoBox box)
         {
             return root._walk.locatingLeft > 0 && root._walk.seekable == null && parent == root
-                && box.payloadSize > 0 && box.payloadSize <= _maxBufferedPayload - root._walk.retainedBytes
+                && box.payloadSize > 0 && box.payloadSize <= Integer.MAX_VALUE && box.payloadSize <= _maxBufferedPayload - root._walk.retainedBytes
                 && !box.type.equals("free") && !box.type.equals("skip");
         }
 

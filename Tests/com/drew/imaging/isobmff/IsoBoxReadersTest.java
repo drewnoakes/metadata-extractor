@@ -521,6 +521,12 @@ public class IsoBoxReadersTest
      */
     private static IsoBoxReaders rangeRequester(final List<String> got, final boolean locating, long maxBuffered, final long... offsets)
     {
+        return rangeRequester(got, locating ? Collections.singletonList("moov") : Collections.<String>emptyList(), maxBuffered, offsets);
+    }
+
+    /** As {@link #rangeRequester(List, boolean, long, long...)}, naming {@code locating} as the boxes that locate the ranges. */
+    private static IsoBoxReaders rangeRequester(final List<String> got, final List<String> locating, long maxBuffered, final long... offsets)
+    {
         return new IsoBoxReaders(PLAIN, Collections.singletonList(new IsoBoxReader()
         {
             @NotNull
@@ -534,7 +540,7 @@ public class IsoBoxReadersTest
             @Override
             public Iterable<String> getLocatingPaths()
             {
-                return locating ? Collections.singletonList("moov") : Collections.<String>emptyList();
+                return locating;
             }
 
             @Override
@@ -788,6 +794,43 @@ public class IsoBoxReadersTest
         assertEquals(Collections.singletonList("9=2"), got);
         assertTrue(reads.toString(), reads.isEmpty());
         assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testAKeptBoxThatEndsEarlyGivesTheRangesItHolds() throws Exception
+    {
+        // 'mdat' announces 100 bytes and holds 6; 'meta' never comes, so 'mdat' is kept after 'moov'
+        byte[] file = join(box("moov", box("stco", new byte[0])), header(8 + 100, "mdat"), new byte[] {1, 2, 3, 4, 5, 6});
+        List<String> streamed = new ArrayList<String>();
+        List<String> streamedErrors = new ArrayList<String>();
+        rangeRequester(streamed, true, 4096, 24, 27, 29, 60)
+            .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(streamedErrors)));
+        assertEquals(Arrays.asList("mdat@24=1,2", "mdat@27=4,5"), streamed);
+        assertEquals(streamedErrors.toString(), 1, streamedErrors.size());
+
+        List<String> got = new ArrayList<String>();
+        List<String> errors = new ArrayList<String>();
+        rangeRequester(got, Arrays.asList("moov", "meta"), 4096, 24, 27, 29, 60)
+            .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(streamed, got);
+        assertEquals(errors.toString(), 1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("the input ends before that"));
+    }
+
+    @Test
+    public void testABoxTooLargeForAnArrayIsNotKept() throws Exception
+    {
+        // 'mdat' announces 3 GiB, more than an array holds, and the limit would allow keeping it
+        byte[] mdat = ByteBuffer.allocate(16 + 6).putInt(1).put("mdat".getBytes("ISO-8859-1")).putLong(16 + 3L * 1024 * 1024 * 1024)
+            .put(new byte[] {1, 2, 3, 4, 5, 6}).array();
+        byte[] file = join(box("moov", box("stco", new byte[0])), mdat);
+        List<String> got = new ArrayList<String>();
+        List<String> errors = new ArrayList<String>();
+        rangeRequester(got, Arrays.asList("moov", "meta"), Long.MAX_VALUE, 32, 35)
+            .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Arrays.asList("mdat@32=1,2", "mdat@35=4,5"), got);
+        assertEquals(errors.toString(), 1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("the input ends before that"));
     }
 
     @Test
