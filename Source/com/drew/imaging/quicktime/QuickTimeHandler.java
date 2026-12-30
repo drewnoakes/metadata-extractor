@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging.quicktime;
@@ -46,6 +45,13 @@ public abstract class QuickTimeHandler<T extends QuickTimeDirectory>
 
     @NotNull
     protected abstract T createDirectory();
+
+    protected <H extends QuickTimeHandler<?>> H withParent(H child)
+    {
+        if (child != this)
+            child.directory.setParent(directory);
+        return child;
+    }
 
     protected abstract boolean shouldAcceptAtom(@NotNull Atom atom);
 

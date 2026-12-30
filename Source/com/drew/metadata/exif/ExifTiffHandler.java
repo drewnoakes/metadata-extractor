@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.exif;
@@ -504,7 +503,8 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             try {
                 Metadata jpegDirectory = JpegMetadataReader.readMetadata(jpegmem);
                 for (Directory directory : jpegDirectory.getDirectories()) {
-                    directory.setParent(_currentDirectory);
+                    if (directory.getParent() == null)
+                        directory.setParent(_currentDirectory);
                     _metadata.addDirectory(directory);
                 }
                 return true;
@@ -700,6 +700,7 @@ public class ExifTiffHandler extends DirectoryTiffHandler
         } else if ("KDK".equals(firstThreeChars)) {
             reader.setMotorolaByteOrder(firstSevenChars.equals("KDK INFO"));
             KodakMakernoteDirectory directory = new KodakMakernoteDirectory();
+            directory.setParent(_currentDirectory);
             _metadata.addDirectory(directory);
             processKodakMakernote(directory, makernoteOffset, reader);
         } else if ("Canon".equalsIgnoreCase(cameraMake)) {
@@ -808,14 +809,17 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             reader.setMotorolaByteOrder(orderBefore);
         } else if (reader.getUInt16(makernoteOffset) == ReconyxHyperFireMakernoteDirectory.MAKERNOTE_VERSION) {
             ReconyxHyperFireMakernoteDirectory directory = new ReconyxHyperFireMakernoteDirectory();
+            directory.setParent(_currentDirectory);
             _metadata.addDirectory(directory);
             processReconyxHyperFireMakernote(directory, makernoteOffset, reader);
         } else if (firstNineChars.equalsIgnoreCase("RECONYXUF")) {
             ReconyxUltraFireMakernoteDirectory directory = new ReconyxUltraFireMakernoteDirectory();
+            directory.setParent(_currentDirectory);
             _metadata.addDirectory(directory);
             processReconyxUltraFireMakernote(directory, makernoteOffset, reader);
         } else if (firstNineChars.equalsIgnoreCase("RECONYXH2")) {
             ReconyxHyperFire2MakernoteDirectory directory = new ReconyxHyperFire2MakernoteDirectory();
+            directory.setParent(_currentDirectory);
             _metadata.addDirectory(directory);
             processReconyxHyperFire2Makernote(directory, makernoteOffset, reader);
         } else if ("SAMSUNG".equalsIgnoreCase(cameraMake)) {

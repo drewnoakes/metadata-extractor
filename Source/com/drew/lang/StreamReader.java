@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 
@@ -76,6 +75,20 @@ public class StreamReader extends SequentialReader
             throw new EOFException("End of data reached.");
         }
 
+    }
+
+    @Override
+    public int getBytesUpTo(@NotNull byte[] buffer, int offset, int count) throws IOException
+    {
+        int totalBytesRead = 0;
+        while (totalBytesRead != count) {
+            final int bytesRead = _stream.read(buffer, offset + totalBytesRead, count - totalBytesRead);
+            if (bytesRead == -1)
+                break;
+            totalBytesRead += bytesRead;
+        }
+        _pos += totalBytesRead;
+        return totalBytesRead;
     }
 
     @Override

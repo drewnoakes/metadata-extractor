@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 
@@ -70,6 +69,9 @@ public class SequentialByteArrayReader extends SequentialReader
     @Override
     public byte[] getBytes(int count) throws IOException
     {
+        if (count < 0) {
+            throw new IllegalArgumentException("Requested byte count must not be negative");
+        }
         if ((long)_index + count > _bytes.length) {
             throw new EOFException("End of data reached.");
         }
@@ -82,8 +84,23 @@ public class SequentialByteArrayReader extends SequentialReader
     }
 
     @Override
+    public int getBytesUpTo(@NotNull byte[] buffer, int offset, int count) throws IOException
+    {
+        int available = Math.max(0, Math.min(count, _bytes.length - _index));
+        System.arraycopy(_bytes, _index, buffer, offset, available);
+        _index += available;
+        return available;
+    }
+
+    @Override
     public void getBytes(@NotNull byte[] buffer, int offset, int count) throws IOException
     {
+        if (count < 0) {
+            throw new IllegalArgumentException("Requested byte count must not be negative");
+        }
+        if (offset < 0) {
+            throw new IllegalArgumentException("Buffer offset must not be negative");
+        }
         if ((long)_index + count > _bytes.length) {
             throw new EOFException("End of data reached.");
         }

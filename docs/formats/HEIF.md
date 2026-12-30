@@ -19,7 +19,27 @@ have not been revalidated. It is not a substitute for the relevant specification
 - .NET: `MetadataExtractor/Formats/Heif/` and
   `MetadataExtractor/Formats/Iso14496/`.
 
-This document migrates a reference, not a verified feature inventory. Do not
+The Java picture handler reads Exif items, XMP from MIME items of type
+`application/rdf+xml`, and embedded ICC profiles in `rICC` and `prof`
+colour-information boxes.
+
+Java joins the extents of an item in memory before handing it to its reader. An
+item whose extents add up to more than 64 MiB, or that has an extent with a
+negative or overflowing offset or length, is reported as an error and not read.
+
+This is not a complete feature inventory. Do not
 infer equivalent item, property, Exif, XMP, thumbnail, or transformation support
 from the shared format name. Compare the same sample bytes and the applicable
 specification before recording a capability gap or claiming parity.
+
+## Directory relationships
+
+Java's file-type and picture-handler directories remain peers. Handler selection
+does not establish containment, and the picture handler aggregates properties
+and metadata from multiple items. Its Exif, XMP and ICC extraction roots remain
+unparented rather than implying unverified image-item ownership. Existing nested
+TIFF relationships are retained.
+
+The .NET implementation has different property-directory representations,
+including existing property-to-ICC links. No new item-association or containment
+relationships are inferred in either implementation.

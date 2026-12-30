@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.plist;
@@ -95,13 +94,15 @@ public class BplistReader
             offsets[i] = (int)offset;
         }
 
+        // Each object is copied, so objects that share bytes could otherwise use far more memory than the bplist.
+        long objectByteCount = 0;
         for (int i = 0; i < offsets.length; i++) {
             reader = new SequentialByteArrayReader(bplist, offsets[i]);
             byte marker = reader.getByte();
             int objectFormat = marker >> 4 & 0x0F;
             switch (objectFormat) {
                 case 0x0D:    // dict
-                    handleDict(i, marker, reader, objects);
+                    handleDict(i, marker, reader, objects, offsets.length);
                     break;
                 case 0x05:    // string (ASCII)
                     int charCount = marker & 0x0F;
@@ -116,6 +117,9 @@ public class BplistReader
                 default:
                     throw new IOException("Un-handled objectFormat encountered");
             }
+            objectByteCount += reader.getPosition() - offsets[i];
+            if (objectByteCount > trailer.offsetTableOffset - BPLIST_HEADER.length)
+                throw new IOException("bplist objects exceed object data size");
         }
 
         return new PropertyListResults(objects, trailer);
@@ -137,7 +141,7 @@ public class BplistReader
         }
     }
 
-    private static void handleDict(final int objectIndex, final byte marker, final SequentialByteArrayReader reader, final ArrayList<Object> objects) throws IOException
+    private static void handleDict(final int objectIndex, final byte marker, final SequentialByteArrayReader reader, final ArrayList<Object> objects, final int objectCount) throws IOException
     {
         // Using linked map preserves the key order
         LinkedHashMap<Byte, Byte> map = new LinkedHashMap<Byte, Byte>();
@@ -145,13 +149,22 @@ public class BplistReader
         byte[] keyRefs = new byte[dictEntries];
 
         for (int j = 0; j < dictEntries; j++) {
-            keyRefs[j] = reader.getByte();
+            keyRefs[j] = readObjectRef(reader, objectCount);
         }
         for (int j = 0; j < dictEntries; j++) {
-            map.put(keyRefs[j], reader.getByte());
+            map.put(keyRefs[j], readObjectRef(reader, objectCount));
         }
 
         objects.add(objectIndex, map);
+    }
+
+    private static byte readObjectRef(final SequentialByteArrayReader reader, final int objectCount) throws IOException
+    {
+        // Refs are held as signed bytes, so those above 127 are not supported
+        byte ref = reader.getByte();
+        if (ref < 0 || ref >= objectCount)
+            throw new IOException("Invalid bplist object reference");
+        return ref;
     }
 
     private static void handleData(final int objectIndex, final byte marker, final SequentialByteArrayReader reader, final ArrayList<Object> objects) throws IOException
