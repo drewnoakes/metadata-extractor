@@ -919,7 +919,7 @@ public abstract class Directory
             for (String datePattern : datePatterns) {
                 try {
 
-                    DateFormat parser = new SimpleDateFormat(datePattern);
+                    DateFormat parser = new SimpleDateFormat(datePattern, Locale.US);
 
                     /*
                      * Some older digital cameras, such as the Olympus C750UZ, may not have recorded a proper

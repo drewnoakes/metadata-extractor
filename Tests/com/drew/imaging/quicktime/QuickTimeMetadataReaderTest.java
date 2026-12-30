@@ -45,6 +45,8 @@ public class QuickTimeMetadataReaderTest
     private static final int MVHD_PAYLOAD_LENGTH = 100;
     private static final int FREE_LENGTH = 16;
     private static final int NESTING_LIMIT = 100;
+    private static final String ARTIST_KEY = "com.apple.quicktime.artist";
+    private static final String SPATIAL_AGGRESSORS_SEEN_KEY = "com.apple.quicktime.spatial.aggressors-seen";
 
     @Test
     public void testDeeplyNestedAtomsReportErrorRatherThanOverflowingStack() throws Exception
@@ -130,7 +132,7 @@ public class QuickTimeMetadataReaderTest
     public void testOversizedIntegerMetadataValueReportsError() throws Exception
     {
         Metadata metadata = ImageMetadataReader.readMetadata(
-            new ByteArrayInputStream(createIntegerMetadataItemBytes(new byte[] { 0, 0, 0, 1, 2 })));
+            new ByteArrayInputStream(createIntegerMetadataItemBytes(ARTIST_KEY, 22, new byte[] { 0, 0, 0, 1, 2 })));
 
         QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
 
@@ -143,12 +145,58 @@ public class QuickTimeMetadataReaderTest
     public void testIntegerMetadataValueIsParsed() throws Exception
     {
         Metadata metadata = ImageMetadataReader.readMetadata(
-            new ByteArrayInputStream(createIntegerMetadataItemBytes(new byte[] { 1, 2 })));
+            new ByteArrayInputStream(createIntegerMetadataItemBytes(ARTIST_KEY, 22, new byte[] { 1, 2 })));
 
         QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
 
         assertNotNull(directory);
         assertEquals(0x0102, directory.getInt(QuickTimeMetadataDirectory.TAG_ARTIST));
+    }
+
+    @Test
+    public void testSignedIntegerMetadataValueIsParsed() throws Exception
+    {
+        // iPhone spatial videos store this key as a 4-byte signed integer (type 21)
+        QuickTimeMetadataDirectory directory = readMetadataDirectory(
+            createIntegerMetadataItemBytes(SPATIAL_AGGRESSORS_SEEN_KEY, 21, new byte[] { 0, 0, 0, 1 }));
+
+        assertEquals(1, directory.getInt(QuickTimeMetadataDirectory.TAG_SPATIAL_AGGRESSORS_SEEN));
+    }
+
+    @Test
+    public void testShortSignedIntegerMetadataValueIsSignExtended() throws Exception
+    {
+        QuickTimeMetadataDirectory directory = readMetadataDirectory(
+            createIntegerMetadataItemBytes(SPATIAL_AGGRESSORS_SEEN_KEY, 21, new byte[] { (byte)0xFF, (byte)0xFE }));
+
+        assertEquals(-2, directory.getInt(QuickTimeMetadataDirectory.TAG_SPATIAL_AGGRESSORS_SEEN));
+    }
+
+    @Test
+    public void testEightByteSignedIntegerMetadataValueIsParsed() throws Exception
+    {
+        QuickTimeMetadataDirectory directory = readMetadataDirectory(
+            createIntegerMetadataItemBytes(SPATIAL_AGGRESSORS_SEEN_KEY, 21, new byte[] { (byte)0xFF, 0, 0, 0, 0, 0, 0, 1 }));
+
+        assertEquals(0xFF00000000000001L, directory.getLong(QuickTimeMetadataDirectory.TAG_SPATIAL_AGGRESSORS_SEEN));
+    }
+
+    @Test
+    public void testInvalidSignedIntegerMetadataSizeReportsError() throws Exception
+    {
+        QuickTimeMetadataDirectory directory = readMetadataDirectory(
+            createIntegerMetadataItemBytes(SPATIAL_AGGRESSORS_SEEN_KEY, 21, new byte[] { 0, 0, 0, 0, 1 }));
+
+        assertTrue(containsError(directory, "Invalid signed integer size: 5"));
+        assertFalse(directory.containsTag(QuickTimeMetadataDirectory.TAG_SPATIAL_AGGRESSORS_SEEN));
+    }
+
+    private static QuickTimeMetadataDirectory readMetadataDirectory(byte[] bytes) throws Exception
+    {
+        Metadata metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(bytes));
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        return directory;
     }
 
     @Test
@@ -206,11 +254,10 @@ public class QuickTimeMetadataReaderTest
 
     /**
      * Builds a file holding 'ftyp', then a 'meta' atom with an 'mdta' handler, one key, and one
-     * 'ilst' item whose 'data' atom is a big-endian signed integer (type 22) with the given bytes.
+     * 'ilst' item whose 'data' atom has the given type indicator and value bytes.
      */
-    private static byte[] createIntegerMetadataItemBytes(byte[] value)
+    private static byte[] createIntegerMetadataItemBytes(String key, int dataType, byte[] value)
     {
-        final String key = "com.apple.quicktime.artist";
         final int handlerLength = 33;
         final int keysLength = 8 + 8 + 8 + key.length();
         final int dataLength = 8 + 8 + value.length;
@@ -242,7 +289,7 @@ public class QuickTimeMetadataReaderTest
 
         // The type indicator and locale precede the value
         writeAtomHeader(bytes, offset, dataLength, "data");
-        writeUInt32(bytes, offset + 8, 22);
+        writeUInt32(bytes, offset + 8, dataType);
         System.arraycopy(value, 0, bytes, offset + 16, value.length);
 
         return bytes;

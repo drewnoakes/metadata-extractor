@@ -69,7 +69,9 @@ a callback, in the same pass. The CR3 layout is the standard ISO layout
 descends only into containers on the way to a registered path and skips everything
 else unread. A box with several readers is read into memory once, up to 64 MiB by
 default (`IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD`);
-`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit.
+`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. A walk
+reports at most 100 problems per file (`IsoBoxContext.MAX_ERRORS`); one notice
+then says that the rest are dropped.
 
 `IsoBoxIterator` handles standard, large-size, EOF-terminated, and UUID boxes. It
 limits nesting to 64 containers and buffered, unbounded EOF-terminated payloads

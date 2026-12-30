@@ -52,6 +52,8 @@ final class WalkState
     private List<IsoBoxContext.Retained> _retained;
     /** How many payload bytes the kept boxes hold. */
     long retainedBytes;
+    /** How many problems were reported for the file; see {@link IsoBoxContext#MAX_ERRORS}. */
+    int errorsReported;
 
     /** Keeps {@code kept} for the rest of the walk. */
     void retain(@NotNull IsoBoxContext.Retained kept)

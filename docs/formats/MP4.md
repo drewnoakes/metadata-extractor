@@ -54,7 +54,9 @@ box is read where its path says it is: an `hdlr` or `minf` box outside
 `moov/trak/mdia` does not start a media directory. A box with several readers is
 read into memory once, up to 64 MiB by default
 (`IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD`);
-`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit.
+`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. A walk
+reports at most 100 problems per file (`IsoBoxContext.MAX_ERRORS`); one notice
+then says that the rest are dropped.
 [Canon CR3](CR3.md) describes the limits and end-of-input behavior of the shared
 box iterator.
 
@@ -65,6 +67,14 @@ matching type (`Mp4SoundDirectory`, `Mp4VideoDirectory`, `Mp4HintDirectory`,
 Media header values are kept per track, so a track without `mdhd` does not take
 the values of the track before it. Each `uuid` box at the top level, in `moov` or
 in `trak` gets one `Mp4UuidBoxDirectory`.
+
+The location in `udta/©xyz` is an ISO 6709 string. Its latitude and longitude
+are read in all three forms, degrees (`+48.8577`), degrees and minutes
+(`+4851.462`), and degrees, minutes and seconds (`+485127.72`), told apart by
+the number of digits before the decimal marker, a point or a comma, and stored
+in degrees. When the string has a third coordinate, `Mp4Directory.TAG_ALTITUDE`
+holds it. When a file has several such boxes, the first with coordinates gives
+all three values and the others are not read.
 
 ## Java UUID payloads
 
@@ -87,15 +97,33 @@ They do not imply that .NET exposes the same directory types.
 
 `Source/com/drew/imaging/isobmff/IsoSamples.java` locates the samples of the
 tracks a sample reader accepts, from the sample tables (`stsc`, `stsz`/`stz2`,
-`stco`/`co64`, `stts`) and from the track runs of fragmented files. .NET has no
-equivalent yet.
+`stco`/`co64`, `stts`, `ctts`) and from the track runs of fragmented files. .NET
+has no equivalent yet.
+
+Each sample carries its decoding time and its presentation time, both in the
+track's time scale. The presentation time is the decoding time plus the
+composition offset (`ctts`, or the offset in a track run), with the track's edit
+list (`edts/elst`) applied: an empty edit at the start delays the samples, an
+edit that starts inside the media advances them, and a sample that no edit
+presents has the presentation time -1. Segment durations are converted from the
+movie's time scale (`mvhd`) to the track's exactly: an edit holds the media
+times that lie less than its duration after its media time, and its samples
+follow the summed durations of the edits before it, rounded down once. When
+several edits hold a sample, the first in the list presents it. The list is
+resolved once per track, so a sample finds its edit without walking the list. A
+composition or presentation time that does not fit a signed 64-bit number is
+-1 as well.
 
 Known limits:
 
 - A track is identified by the format of its first sample description. The
   sample description index of `stsc`, `tfhd` and `trex` is not read, so samples
   that select another description of the track are handed over like the rest.
-- Edit lists are not applied.
+- The media rate of an edit is not applied.
+- Composition offsets of version 0 are read as unsigned, as ISO/IEC 14496-12
+  defines them.
+- An edit list is read up to the same number of entries as the samples of a
+  track.
 - The number of samples read per track is capped by the caller; a capped track
   is reported as an error.
 

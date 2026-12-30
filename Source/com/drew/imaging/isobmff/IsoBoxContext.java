@@ -174,14 +174,30 @@ public final class IsoBoxContext
         return _metadata;
     }
 
+    /**
+     * How many problems a walk reports per file; after that, one notice that the rest are
+     * dropped, so a file with a problem in every box does not report every box.
+     */
+    public static final int MAX_ERRORS = 100;
+
     public void addError(@NotNull String message)
     {
-        _errors.error(_box, message, null);
+        report(message, null);
     }
 
     void addError(@NotNull String message, @NotNull IOException cause)
     {
-        _errors.error(_box, message, cause);
+        report(message, cause);
+    }
+
+    private void report(@NotNull String message, @Nullable IOException cause)
+    {
+        if (_walk.errorsReported > MAX_ERRORS)
+            return;
+        if (++_walk.errorsReported <= MAX_ERRORS)
+            _errors.error(_box, message, cause);
+        else
+            _errors.error(null, "More than " + MAX_ERRORS + " problems in this file; the rest are not reported", null);
     }
 
     /**
