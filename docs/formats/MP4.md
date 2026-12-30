@@ -83,9 +83,10 @@ QuickTime file gets:
   list), at the top level, under `moov`, `udta` or a track, gets a
   `QuickTimeMetadataDirectory` of `Source/com/drew/metadata/mov/metadata/`,
   also when none of its values has a tag. Value types read from `mdta`: UTF-8
-  strings (1), JPEG, PNG and BMP data (13, 14, 27), unsigned integers of up to
-  four bytes (22), 32-bit floats (23), and arrays of 32-bit integers (30). An
-  integer of more than four bytes is reported as an error.
+  strings (1), JPEG, PNG and BMP data (13, 14, 27), signed integers of one to
+  four or of eight bytes (21), unsigned integers of up to four bytes (22),
+  32-bit floats (23), and arrays of 32-bit integers (30). An integer of another
+  size is reported as an error.
 - `XMP_` wherever a file-level atom can be adds an XMP directory; Canon's `CNTH`
   gives `Mp4Directory` the date and time of its Exif thumbnail.
 - Text, subtitle and timecode tracks get the values of QuickTime's sample
@@ -113,15 +114,33 @@ They do not imply that .NET exposes the same directory types.
 
 `Source/com/drew/imaging/isobmff/IsoSamples.java` locates the samples of the
 tracks a sample reader accepts, from the sample tables (`stsc`, `stsz`/`stz2`,
-`stco`/`co64`, `stts`) and from the track runs of fragmented files. .NET has no
-equivalent yet.
+`stco`/`co64`, `stts`, `ctts`) and from the track runs of fragmented files. .NET
+has no equivalent yet.
+
+Each sample carries its decoding time and its presentation time, both in the
+track's time scale. The presentation time is the decoding time plus the
+composition offset (`ctts`, or the offset in a track run), with the track's edit
+list (`edts/elst`) applied: an empty edit at the start delays the samples, an
+edit that starts inside the media advances them, and a sample that no edit
+presents has the presentation time -1. Segment durations are converted from the
+movie's time scale (`mvhd`) to the track's exactly: an edit holds the media
+times that lie less than its duration after its media time, and its samples
+follow the summed durations of the edits before it, rounded down once. When
+several edits hold a sample, the first in the list presents it. The list is
+resolved once per track, so a sample finds its edit without walking the list. A
+composition or presentation time that does not fit a signed 64-bit number is
+-1 as well.
 
 Known limits:
 
 - A track is identified by the format of its first sample description. The
   sample description index of `stsc`, `tfhd` and `trex` is not read, so samples
   that select another description of the track are handed over like the rest.
-- Edit lists are not applied.
+- The media rate of an edit is not applied.
+- Composition offsets of version 0 are read as unsigned, as ISO/IEC 14496-12
+  defines them.
+- An edit list is read up to the same number of entries as the samples of a
+  track.
 - The number of samples read per track is capped by the caller; a capped track
   is reported as an error.
 

@@ -796,6 +796,20 @@ final class Mp4Readers
             case 27:
                 meta.directory.setByteArray(tag, reader.getBytes(length));
                 break;
+            case 21:
+                if (length == 8) {
+                    meta.directory.setLong(tag, reader.getInt64());
+                    break;
+                }
+                if (length < 1 || length > 4) {
+                    meta.directory.addError("Invalid signed integer size: " + length);
+                    break;
+                }
+                int signed = reader.getInt8();
+                for (int i = 1; i < length; i++)
+                    signed = (signed << 8) | reader.getUInt8();
+                meta.directory.setInt(tag, signed);
+                break;
             case 22:
                 if (length > 4) {
                     meta.directory.addError("Integer size too large: " + length);

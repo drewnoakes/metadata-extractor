@@ -105,13 +105,18 @@ public class QuickTimeTypeChecker implements TypeChecker
     @Override
     public FileType checkType(byte[] bytes)
     {
+        if (bytes.length < 8)
+            return FileType.Unknown;
+
         // Test at offset 4 for Base Media Format (i.e. QuickTime, MP4, etc...) identifier "ftyp"
         // plus four identifying characters.
-
         if (bytes[4] == 'f' &&
             bytes[5] == 't' &&
             bytes[6] == 'y' &&
             bytes[7] == 'p') {
+
+            if (bytes.length < getByteCount())
+                return FileType.Unknown;
 
             String fourCC = new String(bytes, 8, 4);
 
