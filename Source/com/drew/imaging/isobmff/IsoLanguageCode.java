@@ -31,7 +31,7 @@ public final class IsoLanguageCode
 {
     private IsoLanguageCode() {}
 
-    /** The Macintosh language codes 0 to 150, as the QuickTime File Format specification lists them. */
+    /** The Macintosh language codes 0 to 150, by code; {@code null} where none is assigned. */
     private static final String[] MACINTOSH = {
         "eng", "fra", "deu", "ita", "nld", "swe", "spa", "dan", "por", "nor",
         "heb", "jpn", "ara", "fin", "ell", "isl", "mlt", "tur", "hrv", "zho",
