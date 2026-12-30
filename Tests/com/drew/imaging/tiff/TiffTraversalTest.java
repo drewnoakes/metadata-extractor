@@ -207,6 +207,23 @@ public class TiffTraversalTest
     }
 
     @Test
+    public void testSeparateFollowerIfdsAreBounded() throws Exception
+    {
+        // Empty IFDs are six bytes each. Beyond the limit, followers merge as before.
+        int count = TiffMetadataReader.MAX_SEPARATE_FOLLOWER_IFDS + 100;
+        ByteBuffer data = createTiff(8 + 18 + count * 6);
+        data.putShort((short)1);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_WIDTH, 1);
+        for (int i = 0; i < count; i++)
+            data.putInt(data.position() + 4).putShort((short)0);
+        data.putInt(0);
+
+        Metadata metadata = TiffMetadataReader.readMetadata(new ByteArrayReader(data.array()));
+        assertEquals(TiffMetadataReader.MAX_SEPARATE_FOLLOWER_IFDS + 2, metadata.getDirectoryCount());
+        assertTrue(metadata.hasErrors());
+    }
+
+    @Test
     public void testCameraExifAfterImageSubIfd() throws Exception
     {
         // SubIFDs (0x014A) precede the Exif pointer (0x8769), so both become ExifSubIFDDirectory

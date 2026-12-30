@@ -47,6 +47,13 @@ import java.util.Map;
  */
 public class TiffMetadataReader
 {
+    /**
+     * Limits how many follower IFDs are kept as separate directories before their own tags are known.
+     * Empty follower IFDs are only six bytes, so each one would otherwise create a directory. Beyond this
+     * limit, followers are handled as they were before pages without PageNumber were preserved.
+     */
+    static final int MAX_SEPARATE_FOLLOWER_IFDS = 4096;
+
     @NotNull
     public static Metadata readMetadata(@NotNull File file) throws IOException, TiffProcessingException
     {
@@ -77,6 +84,8 @@ public class TiffMetadataReader
         Metadata metadata = new Metadata();
         ExifTiffHandler handler = new ExifTiffHandler(metadata, null, 0)
         {
+            private int _separateFollowerCount;
+
             @Override
             public boolean hasFollowerIfd()
             {
@@ -84,8 +93,16 @@ public class TiffMetadataReader
                 // separate until those tags have been read, even without PageNumber.
                 if (_currentDirectory instanceof ExifImageDirectory
                     || (_currentDirectory instanceof ExifIFD0Directory && !isCameraImage(_currentDirectory, _metadata))) {
-                    pushDirectory(ExifImageDirectory.class);
-                    return true;
+                    // Numbered pages are always kept separate, as before.
+                    if (_currentDirectory.containsTag(ExifDirectoryBase.TAG_PAGE_NUMBER))
+                        return super.hasFollowerIfd();
+                    if (_separateFollowerCount < MAX_SEPARATE_FOLLOWER_IFDS) {
+                        _separateFollowerCount++;
+                        pushDirectory(ExifImageDirectory.class);
+                        return true;
+                    }
+                    if (_separateFollowerCount++ == MAX_SEPARATE_FOLLOWER_IFDS)
+                        error("More than " + MAX_SEPARATE_FOLLOWER_IFDS + " follower IFDs; later IFDs without PageNumber may be merged");
                 }
                 return super.hasFollowerIfd();
             }
