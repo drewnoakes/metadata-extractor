@@ -14,10 +14,12 @@ size and round that size up to an even number of bytes, so a payload can end in
 one or two NULs, and a payload can be empty.
 
 The Java reader trims trailing NULs from the payload bytes and then decodes with
-Windows-1252, the code page these chunks are written in. Decoding with a fixed
-single-byte encoding keeps one character per byte, so the same file yields the
-same tag values on every JVM, and bytes 0x80-0xFF survive instead of decoding to
-replacement characters.
+Windows-1252 as a fixed decoding assumption. The reader does not honor `CSET`
+code-page declarations, so values written in other encodings may decode incorrectly.
+Decoding with a fixed
+single-byte encoding makes decoding independent of the JVM's default charset.
+Bytes defined in Windows-1252 decode to their corresponding characters; undefined
+bytes (0x81, 0x8D, 0x8F, 0x90 and 0x9D) decode to replacement characters.
 
 ## Implementation mapping and parity status
 
