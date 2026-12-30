@@ -95,6 +95,11 @@ QuickTime file gets:
   set as one and a wider one as a `long`, which for type 78 holds the 64 bits.
   An integer of another size, and a value of the types 24 and 65 to 78 that is
   not as long as its type, is reported as an error.
+- A key of `keys` without a tag, such as a vendor's `com.android.version`, is
+  kept by name in `QuickTimeMetadataDirectory.TAG_OTHER_KEYS`: a list of
+  `KeyValuePair` in the order of the file, as `PngDirectory` keeps textual
+  chunks, with the value as text. Only values that are text or a number are
+  kept; a directory without such a key has no list.
 - The values of an iTunes-style list (`mdir`) are read by the same type
   indicator, so text is UTF-8 and a flag, count or ID with an integer type is a
   number (`cpil`, `tmpo`, `stik`, `plID` and others). Where the indicator is 0,

@@ -19,6 +19,7 @@
  */
 package com.drew.imaging.mp4;
 
+import com.drew.lang.KeyValuePair;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
@@ -34,6 +35,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -89,6 +91,56 @@ public class Mp4ReadersTest
         Integer tag = QuickTimeMetadataDirectory.getTagType("aART");
         assertNotNull(tag);
         assertEquals("The Artist", directory.getString(tag));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testKeysWithoutATagAreKeptByName() throws Exception
+    {
+        // a vendor's text, a float, an integer and a binary value, which is left out; then a key with a tag
+        byte[] meta = box("meta",
+            handler("mdta"),
+            box("keys", int32(0), int32(5), key("com.android.version"), key("com.example.score"), key("com.example.count"),
+                key("com.example.blob"), key("com.apple.quicktime.make")),
+            box("ilst",
+                box(int32(1), box("data", int32(1), int32(0), ascii("14"))),
+                box(int32(2), box("data", int32(23), int32(0), ByteBuffer.allocate(4).putFloat(0.75f).array())),
+                box(int32(3), box("data", int32(21), int32(0), int16(0xFFFE))),
+                box(int32(4), box("data", int32(13), int32(0), new byte[] {1, 2, 3})),
+                box(int32(5), box("data", int32(1), int32(0), ascii("Apple")))));
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", meta))));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        @SuppressWarnings("unchecked")
+        List<KeyValuePair> pairs = (List<KeyValuePair>) directory.getObject(QuickTimeMetadataDirectory.TAG_OTHER_KEYS);
+        assertNotNull(pairs);
+        assertEquals(3, pairs.size());
+        assertEquals("com.android.version", pairs.get(0).getKey());
+        assertEquals("14", pairs.get(0).getValue().toString());
+        assertEquals("com.android.version: 14\ncom.example.score: 0.75\ncom.example.count: -2",
+            directory.getDescription(QuickTimeMetadataDirectory.TAG_OTHER_KEYS));
+        assertEquals("Other Keys", directory.getTagName(QuickTimeMetadataDirectory.TAG_OTHER_KEYS));
+        assertEquals("Apple", directory.getString(QuickTimeMetadataDirectory.TAG_MAKE));
+        assertEquals(2, directory.getTagCount());
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testOnlyKeysAreKeptByName() throws Exception
+    {
+        // an iTunes-style list names its values by atom types, not by keys
+        byte[] list = box("meta", int32(0), handler("mdir"), box("ilst", box("zzzz", box("data", int32(1), int32(0), ascii("text")))));
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("M4A "), box("moov", box("udta", list)))));
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertEquals(0, directory.getTagCount());
+
+        // without a key that has no tag, there is no list
+        byte[] keys = box("meta", handler("mdta"), box("keys", int32(0), int32(1), key("com.apple.quicktime.make")),
+            box("ilst", box(int32(1), box("data", int32(1), int32(0), ascii("Apple")))));
+        metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", keys))));
+        assertFalse(metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class).containsTag(QuickTimeMetadataDirectory.TAG_OTHER_KEYS));
         assertNoErrors(metadata);
     }
 

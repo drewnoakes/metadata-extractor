@@ -72,6 +72,14 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
     public static final int TAG_SPATIAL_FORMAT_VERSION  = 0x0521;
     public static final int TAG_SPATIAL_AGGRESSORS_SEEN = 0x0522;
 
+    /**
+     * The keys of a {@code keys} box that have no tag of their own, with their values as text, as
+     * a {@code List<KeyValuePair>} in the order of the file: a vendor's keys, such as
+     * {@code com.android.version}, next to the Apple keys the tags cover. Only textual and
+     * numeric values are kept.
+     */
+    public static final int TAG_OTHER_KEYS              = 0x0600;
+
     public QuickTimeMetadataDirectory()
     {
         this.setDescriptor(new QuickTimeMetadataDescriptor(this));
@@ -250,6 +258,7 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
         _tagNameMap.put(TAG_PIXEL_DENSITY, "Pixel Density");
         _tagNameMap.put(TAG_SPATIAL_FORMAT_VERSION, "Spatial Format Version");
         _tagNameMap.put(TAG_SPATIAL_AGGRESSORS_SEEN, "Spatial Aggressors Seen");
+        _tagNameMap.put(TAG_OTHER_KEYS, "Other Keys");
 
         _tagNameMap.put(0x0400, "iTunes Info");
         _tagNameMap.put(0x0401, "Parent Short Title");
