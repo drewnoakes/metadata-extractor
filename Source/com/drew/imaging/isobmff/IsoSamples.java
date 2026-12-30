@@ -25,14 +25,18 @@ import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Samples of the tracks in {@code moov} (ISO/IEC 14496-12, 8.7) and of track fragments in
@@ -42,8 +46,9 @@ import java.util.Set;
  * <p>
  * {@link #readers} reads the tracks and their sample tables, and the track runs of each
  * fragment, and once {@code moov} is read asks the walk for the samples of the tracks a
- * {@link SampleReader} accepts (see {@link IsoBoxContext#requestRange}). Edit lists are not
- * applied.
+ * {@link SampleReader} accepts (see {@link IsoBoxContext#requestRange}). Each sample carries its
+ * decoding time and the time at which it is presented, from its composition offset and the
+ * track's edit list.
  * <p>
  * A track is read by the format of its first sample description: samples that select another
  * description of the track are handed over like the rest.
@@ -81,6 +86,15 @@ public final class IsoSamples
         long[] chunkRuns;
         @Nullable
         long[] timeRuns;
+        /** The composition offsets of {@code ctts}: pairs of sample count and offset, signed in version 1. */
+        @Nullable
+        long[] compositionRuns;
+        /** The edit list: pairs of segment duration in the movie's time scale and media time, -1 for an empty edit. */
+        @Nullable
+        long[] edits;
+        /** {@link #edits} resolved for the first sample, when both time scales are known. */
+        @Nullable
+        Edits resolvedEdits;
         int samples;
         long time;
         /** Whether the track holds more samples than are read; reported at the end of the walk. */
@@ -149,14 +163,16 @@ public final class IsoSamples
     {
         private final int _index;
         private final long _time;
+        private final long _presentationTime;
         private final long _duration;
         private final long _offset;
         private final long _size;
 
-        Sample(int index, long time, long duration, long offset, long size)
+        Sample(int index, long time, long presentationTime, long duration, long offset, long size)
         {
             _index = index;
             _time = time;
+            _presentationTime = presentationTime;
             _duration = duration;
             _offset = offset;
             _size = size;
@@ -168,10 +184,22 @@ public final class IsoSamples
             return _index;
         }
 
-        /** The decoding time, in the track's time scale. */
+        /** The decoding time, in the track's time scale: the sample's position in the media, before any edit list. */
         public long getTime()
         {
             return _time;
+        }
+
+        /**
+         * The time at which the sample is presented, in the track's time scale: the decoding time
+         * plus the sample's composition offset from {@code ctts} or its track run, with the track's
+         * edit list applied, so an empty edit at the start delays it and an edit starting inside
+         * the media advances it. The same as {@link #getTime} without either, and -1 when no edit
+         * presents the sample.
+         */
+        public long getPresentationTime()
+        {
+            return _presentationTime;
         }
 
         /** The duration, in the track's time scale. */
@@ -243,6 +271,8 @@ public final class IsoSamples
         final Map<Long, Track> byId = new HashMap<Long, Track>();
         /** The default sample duration and size of {@code trex}, by track ID. */
         final Map<Long, long[]> fragmentDefaults = new HashMap<Long, long[]>();
+        /** The movie's time scale from {@code mvhd}, in which edit lists give their segment durations. */
+        long movieTimescale;
         boolean requested;
     }
 
@@ -267,7 +297,7 @@ public final class IsoSamples
 
     private static final String TRAK = "moov/trak/";
     /** The sample tables, read only for tracks the sample reader wants. */
-    private static final Set<String> TABLES = new HashSet<String>(Arrays.asList("stts", "stsc", "stsz", "stz2", "stco", "co64"));
+    private static final Set<String> TABLES = new HashSet<String>(Arrays.asList("stts", "ctts", "stsc", "stsz", "stz2", "stco", "co64"));
     private static final String STBL = TRAK + "mdia/minf/stbl/";
 
     /** The readers for the tracks and fragments of the file; at most {@code maxSamples} samples are read per track. */
@@ -289,8 +319,9 @@ public final class IsoSamples
         final List<SampleReader> readers = new ArrayList<SampleReader>();
         for (SampleReader reader : sampleReaders)
             readers.add(reader);
-        final List<String> paths = Arrays.asList(TRAK + "tkhd", TRAK + "tref/*", TRAK + "mdia/mdhd", TRAK + "mdia/hdlr",
-            STBL + "stsd", STBL + "stts", STBL + "stsc", STBL + "stsz", STBL + "stz2", STBL + "stco", STBL + "co64",
+        final List<String> paths = Arrays.asList("moov/mvhd", TRAK + "tkhd", TRAK + "tref/*", TRAK + "edts/elst",
+            TRAK + "mdia/mdhd", TRAK + "mdia/hdlr",
+            STBL + "stsd", STBL + "stts", STBL + "ctts", STBL + "stsc", STBL + "stsz", STBL + "stz2", STBL + "stco", STBL + "co64",
             "moov/mvex/trex", "moof/traf/tfhd", "moof/traf/tfdt", "moof/traf/trun");
         return new IsoBoxReader()
         {
@@ -318,7 +349,10 @@ public final class IsoSamples
                 int version = payload.getUInt8();
                 int flags = payload.getUInt16() << 8 | payload.getUInt8();
                 String type = box.box().type;
-                if (type.equals("trex")) {
+                if (type.equals("mvhd")) {
+                    payload.skip(version == 1 ? 16 : 8);
+                    tracks.movieTimescale = payload.getUInt32();
+                } else if (type.equals("trex")) {
                     long id = payload.getUInt32();
                     payload.skip(4);
                     tracks.fragmentDefaults.put(id, new long[] {payload.getUInt32(), payload.getUInt32()});
@@ -334,7 +368,7 @@ public final class IsoSamples
                     }
                     fragment.track.time = version == 1 ? payload.getInt64() : payload.getUInt32();
                 } else if (type.equals("trun")) {
-                    readTrackRun(box, payload, flags, maxSamples);
+                    readTrackRun(box, payload, version, flags, maxSamples);
                 } else {
                     readTrackBox(box, payload, version, type, tracks, readers, maxSamples);
                 }
@@ -451,12 +485,23 @@ public final class IsoSamples
                 track.format = payload.getString(4);
             }
             track.readers = accepting(readers, track);
+        } else if (type.equals("elst")) {
+            int entrySize = version == 1 ? 20 : 12;
+            int count = (int) Math.min(Math.min(payload.getUInt32(), maxSamples), remaining(box) / entrySize);
+            long[] edits = new long[count * 2];
+            for (int i = 0; i < count; i++) {
+                edits[i * 2] = version == 1 ? payload.getInt64() : payload.getUInt32();
+                edits[i * 2 + 1] = version == 1 ? payload.getInt64() : payload.getInt32();
+                payload.skip(4);
+            }
+            track.edits = count == 0 ? null : edits;
+            track.resolvedEdits = null;
         } else if (!unwanted(track)) {
-            readTable(box, payload, type, track, maxSamples);
+            readTable(box, payload, version, type, track, maxSamples);
         }
     }
 
-    private static void readTable(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, @NotNull String type,
+    private static void readTable(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, int version, @NotNull String type,
                                   @NotNull Track track, int maxSamples) throws IOException
     {
         if (type.equals("stsz")) {
@@ -498,6 +543,13 @@ public final class IsoSamples
             track.chunkRuns = pairs(box, payload, 12, maxSamples);
         } else if (type.equals("stts")) {
             track.timeRuns = pairs(box, payload, 8, maxSamples);
+        } else if (type.equals("ctts")) {
+            long[] runs = pairs(box, payload, 8, maxSamples);
+            if (version == 1) {
+                for (int i = 1; i < runs.length; i += 2)
+                    runs[i] = (int) runs[i];
+            }
+            track.compositionRuns = runs;
         } else {
             boolean wide = type.equals("co64");
             int count = (int) Math.min(Math.min(payload.getUInt32(), maxSamples), remaining(box) / (wide ? 8 : 4));
@@ -508,7 +560,7 @@ public final class IsoSamples
         }
     }
 
-    /** The first two 32-bit fields of each entry of {@code stsc} or {@code stts}. */
+    /** The first two 32-bit fields of each entry of {@code stsc}, {@code stts} or {@code ctts}. */
     @NotNull
     private static long[] pairs(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, int entrySize, int maxSamples) throws IOException
     {
@@ -562,6 +614,7 @@ public final class IsoSamples
             track.sampleSizes = null;
             track.chunkRuns = null;
             track.timeRuns = null;
+            track.compositionRuns = null;
         }
     }
 
@@ -574,11 +627,15 @@ public final class IsoSamples
         long[] times = track.timeRuns;
         if (offsets == null || sizes == null || runs == null)
             return;
+        long[] compositions = track.compositionRuns;
         int entries = runs.length / 2;
         long nextChunk = 1;
         int timeRun = 0;
         long timeLeft = 0;
         long delta = 0;
+        int compositionRun = 0;
+        long compositionLeft = 0;
+        long compositionOffset = 0;
         for (int entry = 0; entry < entries && track.samples < sizes.count; entry++) {
             long firstChunk = runs[entry * 2];
             long perChunk = runs[entry * 2 + 1];
@@ -595,8 +652,16 @@ public final class IsoSamples
                     long duration = timeLeft > 0 ? delta : 0;
                     if (timeLeft > 0)
                         timeLeft--;
+                    while (compositionLeft == 0 && compositions != null && compositionRun < compositions.length / 2) {
+                        compositionLeft = compositions[compositionRun * 2];
+                        compositionOffset = compositions[compositionRun * 2 + 1];
+                        compositionRun++;
+                    }
+                    long composition = compositionLeft > 0 ? compositionOffset : 0;
+                    if (compositionLeft > 0)
+                        compositionLeft--;
                     long size = sizes.get(track.samples);
-                    request(box, track, new Sample(track.samples++, track.time, duration, offset, size));
+                    request(box, track, sample(box, track, duration, composition, offset, size));
                     track.time += duration;
                     offset += size;
                 }
@@ -669,7 +734,7 @@ public final class IsoSamples
         traf.put(Fragment.class, fragment);
     }
 
-    private static void readTrackRun(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, int flags,
+    private static void readTrackRun(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, int version, int flags,
                                      int maxSamples) throws IOException
     {
         IsoBoxContext traf = box.parent();
@@ -703,10 +768,9 @@ public final class IsoSamples
             long size = (flags & 0x200) != 0 ? payload.getUInt32() : fragment.defaultSampleSize;
             if ((flags & 0x400) != 0)
                 payload.skip(4);
-            if ((flags & 0x800) != 0)
-                payload.skip(4);
+            long composition = (flags & 0x800) == 0 ? 0 : version == 0 ? payload.getUInt32() : payload.getInt32();
             if (track != null && !track.lost && track.samples < maxSamples) {
-                request(box, track, new Sample(track.samples++, track.time, duration, offset, size));
+                request(box, track, sample(box, track, duration, composition, offset, size));
                 track.time += duration;
             } else if (track != null && !track.lost) {
                 track.capped = true;
@@ -734,6 +798,162 @@ public final class IsoSamples
         if (fragment.track != null)
             fragment.track.lost = true;
         return new IOException(message);
+    }
+
+    /** The track's next sample, at its current time, presented as its composition offset and the edit list say. */
+    @NotNull
+    private static Sample sample(@NotNull IsoBoxContext box, @NotNull Track track, long duration, long composition, long offset, long size)
+    {
+        return new Sample(track.samples++, track.time, presentationTime(box, track, composition), duration, offset, size);
+    }
+
+    /** When the track's next sample is presented, or -1 if no edit presents it or the time does not fit. */
+    private static long presentationTime(@NotNull IsoBoxContext box, @NotNull Track track, long composition)
+    {
+        long time = track.time + composition;
+        if (((track.time ^ time) & (composition ^ time)) < 0)
+            return -1;
+        if (track.edits == null)
+            return time;
+        if (track.resolvedEdits == null) {
+            Tracks tracks = box.root().get(Tracks.class);
+            track.resolvedEdits = Edits.resolve(track.edits, track.timescale, tracks == null ? 0 : tracks.movieTimescale);
+        }
+        return track.resolvedEdits.presentationTime(time);
+    }
+
+    /**
+     * An edit list resolved to the stretches of media time it presents, each with the edit that
+     * holds it first, so that a sample finds its edit without walking the list. An edit holds the
+     * media times from its media time on that lie less than its duration after it; its samples
+     * are presented after the durations of the edits before it. Durations are in the movie's
+     * time scale and are converted exactly; they are taken as they are when a time scale is
+     * unknown. A duration of 0 runs to the end, and the list ends at a duration that does not
+     * fit or at a sum of durations that does not.
+     */
+    static final class Edits
+    {
+        /** Per stretch: its first and last media time, sorted, then the media time and the presentation time of its edit's start. */
+        private final long[] _first;
+        private final long[] _last;
+        private final long[] _mediaTime;
+        private final long[] _presented;
+
+        private Edits(@NotNull List<long[]> stretches)
+        {
+            Collections.sort(stretches, new Comparator<long[]>()
+            {
+                @Override
+                public int compare(long[] a, long[] b)
+                {
+                    return a[0] < b[0] ? -1 : a[0] == b[0] ? 0 : 1;
+                }
+            });
+            int count = stretches.size();
+            _first = new long[count];
+            _last = new long[count];
+            _mediaTime = new long[count];
+            _presented = new long[count];
+            for (int i = 0; i < count; i++) {
+                long[] stretch = stretches.get(i);
+                _first[i] = stretch[0];
+                _last[i] = stretch[1];
+                _mediaTime[i] = stretch[2];
+                _presented[i] = stretch[3];
+            }
+        }
+
+        /** Resolves pairs of segment duration and media time, as {@code elst} has them. */
+        @NotNull
+        static Edits resolve(@NotNull long[] edits, long trackTimescale, long movieTimescale)
+        {
+            boolean scaled = trackTimescale > 0 && movieTimescale > 0;
+            // the media times taken so far: first to last, apart from each other
+            TreeMap<Long, Long> taken = new TreeMap<Long, Long>();
+            List<long[]> stretches = new ArrayList<long[]>();
+            long before = 0;
+            for (int i = 0; i + 1 < edits.length; i += 2) {
+                long duration = edits[i];
+                long mediaTime = edits[i + 1];
+                if (duration < 0)
+                    break;
+                long presented = scaled ? scale(before, trackTimescale, movieTimescale, false) : before;
+                if (presented < 0)
+                    break;
+                if (mediaTime >= 0) {
+                    long length = duration == 0 ? -1 : scaled ? scale(duration, trackTimescale, movieTimescale, true) : duration;
+                    long last = length < 0 || length - 1 > Long.MAX_VALUE - mediaTime ? Long.MAX_VALUE : mediaTime + (length - 1);
+                    take(taken, stretches, mediaTime, last, presented);
+                }
+                if (duration == 0 || duration > Long.MAX_VALUE - before)
+                    break;
+                before += duration;
+            }
+            return new Edits(stretches);
+        }
+
+        /** Adds what is not taken yet of {@code first} to {@code last} as stretches of one edit, and takes it. */
+        private static void take(@NotNull TreeMap<Long, Long> taken, @NotNull List<long[]> stretches, long first, long last, long presented)
+        {
+            long start = first;
+            long end = last;
+            long free = first;
+            Map.Entry<Long, Long> earlier = taken.floorEntry(first);
+            if (earlier != null && earlier.getValue() >= first) {
+                if (earlier.getValue() >= last)
+                    return;
+                start = earlier.getKey();
+                free = earlier.getValue() + 1;
+            }
+            boolean open = true;
+            Iterator<Map.Entry<Long, Long>> later = taken.subMap(first, false, last, true).entrySet().iterator();
+            while (later.hasNext()) {
+                Map.Entry<Long, Long> entry = later.next();
+                if (entry.getKey() > free)
+                    stretches.add(new long[] {free, entry.getKey() - 1, first, presented});
+                later.remove();
+                if (entry.getValue() >= last) {
+                    end = entry.getValue();
+                    open = false;
+                    break;
+                }
+                free = entry.getValue() + 1;
+            }
+            if (open)
+                stretches.add(new long[] {free, last, first, presented});
+            taken.put(start, end);
+        }
+
+        /** {@code value * numerator / denominator}, rounded down or up, or -1 if it does not fit. */
+        private static long scale(long value, long numerator, long denominator, boolean up)
+        {
+            if (value <= Long.MAX_VALUE / numerator) {
+                long product = value * numerator;
+                long quotient = product / denominator;
+                return up && product % denominator != 0 ? quotient + 1 : quotient;
+            }
+            BigInteger[] parts = BigInteger.valueOf(value).multiply(BigInteger.valueOf(numerator)).divideAndRemainder(BigInteger.valueOf(denominator));
+            BigInteger quotient = up && parts[1].signum() != 0 ? parts[0].add(BigInteger.ONE) : parts[0];
+            return quotient.bitLength() > 63 ? -1 : quotient.longValue();
+        }
+
+        /** When a sample composed at {@code time} is presented, or -1 if no edit holds it or the time does not fit. */
+        long presentationTime(long time)
+        {
+            int low = 0;
+            int high = _first.length - 1;
+            while (low <= high) {
+                int middle = (low + high) >>> 1;
+                if (_first[middle] <= time)
+                    low = middle + 1;
+                else
+                    high = middle - 1;
+            }
+            if (high < 0 || time > _last[high])
+                return -1;
+            long into = time - _mediaTime[high];
+            return into > Long.MAX_VALUE - _presented[high] ? -1 : _presented[high] + into;
+        }
     }
 
     private static void request(@NotNull IsoBoxContext box, @NotNull final Track track, @NotNull final Sample sample)
