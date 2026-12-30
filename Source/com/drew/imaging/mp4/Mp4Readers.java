@@ -938,15 +938,12 @@ final class Mp4Readers
             return;
         SequentialReader reader = box.payload();
         int length = (int) (payloadSize - 8);
-        if (meta.handler.equals(HANDLER_METADATA_DIRECTORY)) {
-            // 4 bytes: type indicator, 4 bytes: locale indicator
-            reader.skip(8);
-            meta.directory.setString(tag, new String(reader.getBytes(length)));
-            return;
-        }
+        boolean list = meta.handler.equals(HANDLER_METADATA_DIRECTORY);
         int type = reader.getInt32();
         // 4 bytes: locale indicator
         reader.skip(4);
+        if (list && readListValue(meta.directory, tag, key, type, reader, length))
+            return;
         switch (type) {
             case 1:
                 meta.directory.setString(tag, reader.getString(length, "UTF-8"));
@@ -989,7 +986,52 @@ final class Mp4Readers
                     value[i] = reader.getInt32();
                 meta.directory.setIntArray(tag, value);
                 break;
+            default:
+                if (list)
+                    meta.directory.setString(tag, new String(reader.getBytes(length)));
+                break;
         }
+    }
+
+    /** iTunes list atoms whose value without a type is a small unsigned integer: flags, counts and IDs. */
+    private static final List<String> LIST_INTEGERS = Arrays.asList(
+        "cpil", "pgap", "pcst", "hdvd", "stik", "rtng", "akID", "sfID", "atID", "cnID", "geID", "plID", "tmpo", "tvsn", "tves");
+
+    /**
+     * The values of an iTunes-style list that its atom's type tells how to read and not the type
+     * indicator of {@code data}: artwork is its bytes whatever the indicator says, and with the
+     * implicit type 0 {@code trkn} and {@code disk} hold a number and a count, {@code gnre} a
+     * genre number, and the flags and IDs an unsigned integer.
+     *
+     * @return whether the value was read; if not, the type indicator decides
+     */
+    private static boolean readListValue(@NotNull QuickTimeMetadataDirectory directory, int tag, @NotNull String key, int type,
+                                         @NotNull SequentialReader reader, int length) throws IOException
+    {
+        if (key.equals("covr")) {
+            directory.setByteArray(tag, reader.getBytes(length));
+            return true;
+        }
+        if (type != 0)
+            return false;
+        if (key.equals("trkn") || key.equals("disk")) {
+            if (length < 6)
+                return false;
+            reader.skip(2);
+            directory.setIntArray(tag, new int[] {reader.getUInt16(), reader.getUInt16()});
+            return true;
+        }
+        boolean integer = key.equals("gnre") ? length == 2 : length >= 1 && length <= 4 && LIST_INTEGERS.contains(key);
+        if (!integer)
+            return false;
+        long value = 0;
+        for (int i = 0; i < length; i++)
+            value = (value << 8) | reader.getUInt8();
+        if (length < 4)
+            directory.setInt(tag, (int) value);
+        else
+            directory.setLong(tag, value);
+        return true;
     }
 
     /** ISO 6709 Annex H: latitude, longitude and an optional altitude, each signed; the string ends with a slash. */

@@ -35,6 +35,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -89,6 +90,85 @@ public class Mp4ReadersTest
         assertNotNull(tag);
         assertEquals("The Artist", directory.getString(tag));
         assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testITunesValuesAreReadByTheirType() throws Exception
+    {
+        byte[] ilst = box("ilst",
+            box("trkn", box("data", int32(0), int32(0), int16(0), int16(3), int16(12), int16(0))),
+            box("disk", box("data", int32(0), int32(0), int16(0), int16(1), int16(2))),
+            box("gnre", box("data", int32(0), int32(0), int16(18))),
+            box("cpil", box("data", int32(21), int32(0), new byte[] {1})),
+            box("tmpo", box("data", int32(21), int32(0), int16(120))),
+            box("plID", box("data", int32(21), int32(0), int32(1), int32(2))),
+            box("covr", box("data", int32(13), int32(0), new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF})),
+            box("©day", box("data", int32(1), int32(0), "2005 \u00e9t\u00e9".getBytes(StandardCharsets.UTF_8))),
+            box("xid ", box("data", int32(1), int32(0), ascii("Label:isrc:USABC0500001"))));
+        byte[] meta = box("meta", int32(0), handler("mdir"), ilst);
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("M4A "), box("moov", box("udta", meta)))));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertArrayEquals(new int[] {3, 12}, directory.getIntArray(tag("trkn")));
+        assertEquals("3 12", directory.getDescription(tag("trkn")));
+        assertArrayEquals(new int[] {1, 2}, directory.getIntArray(tag("disk")));
+        assertEquals(Integer.valueOf(18), directory.getObject(tag("gnre")));
+        assertEquals(Integer.valueOf(1), directory.getObject(tag("cpil")));
+        assertEquals(Integer.valueOf(120), directory.getObject(tag("tmpo")));
+        assertEquals(Long.valueOf(0x100000002L), directory.getObject(tag("plID")));
+        assertArrayEquals(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF}, directory.getByteArray(tag("covr")));
+        assertEquals("2005 \u00e9t\u00e9", directory.getString(tag("©day")));
+        assertEquals("Label:isrc:USABC0500001", directory.getString(tag("xid ")));
+        assertEquals("Vendor Identifier", directory.getTagName(tag("xid ")));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testITunesValuesWithoutATypeAreReadByTheirAtom() throws Exception
+    {
+        // an implicit type: flags and IDs are integers, artwork is its bytes, anything else is text as before
+        byte[] ilst = box("ilst",
+            box("cpil", box("data", int32(0), int32(0), new byte[] {1})),
+            box("tmpo", box("data", int32(0), int32(0), int16(120))),
+            box("cnID", box("data", int32(0), int32(0), int32(0xFFFFFFFE))),
+            box("covr", box("data", int32(0), int32(0), new byte[] {(byte) 0x89, 'P', 'N', 'G'})),
+            box("trkn", box("data", int32(0), int32(0), int16(0), int16(3))),
+            box("©nam", box("data", int32(0), int32(0), ascii("Title"))));
+        byte[] meta = box("meta", int32(0), handler("mdir"), ilst);
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("M4A "), box("moov", box("udta", meta)))));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertEquals(Integer.valueOf(1), directory.getObject(tag("cpil")));
+        assertEquals(Integer.valueOf(120), directory.getObject(tag("tmpo")));
+        assertEquals(Long.valueOf(0xFFFFFFFEL), directory.getObject(tag("cnID")));
+        assertArrayEquals(new byte[] {(byte) 0x89, 'P', 'N', 'G'}, directory.getByteArray(tag("covr")));
+        // too short for a number and a count: left as it was read before
+        assertTrue(directory.getObject(tag("trkn")) instanceof String);
+        assertEquals("Title", directory.getString(tag("©nam")));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testAnITunesIntegerOfAnInvalidSizeIsReported() throws Exception
+    {
+        byte[] ilst = box("ilst", box("tmpo", box("data", int32(21), int32(0), new byte[] {0, 0, 120})), box("cpil", box("data", int32(21), int32(0), new byte[5])));
+        byte[] meta = box("meta", int32(0), handler("mdir"), ilst);
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("M4A "), box("moov", box("udta", meta)))));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertEquals(Integer.valueOf(120), directory.getObject(tag("tmpo")));
+        assertFalse(directory.containsTag(tag("cpil")));
+        assertEquals("[Invalid signed integer size: 5]", directory.getErrors().toString());
+    }
+
+    private static int tag(String key)
+    {
+        Integer tag = QuickTimeMetadataDirectory.getTagType(key);
+        assertNotNull(key, tag);
+        return tag;
     }
 
     @Test

@@ -91,6 +91,15 @@ QuickTime file gets:
   four or of eight bytes (21), unsigned integers of up to four bytes (22),
   32-bit floats (23), and arrays of 32-bit integers (30). An integer of another
   size is reported as an error.
+- The values of an iTunes-style list (`mdir`) are read by the same type
+  indicator, so text is UTF-8 and a flag, count or ID with an integer type is a
+  number (`cpil`, `tmpo`, `stik`, `plID` and others). Where the indicator is 0,
+  the implicit type, the atom decides: `trkn` and `disk` are a number and a
+  count as two integers, `gnre` is a genre number, the flag and ID atoms are an
+  unsigned integer of up to four bytes, and anything else is text. `covr` is the
+  bytes of the image whatever its indicator says. A value of a type that is not
+  read is kept as the text of its bytes, as all values of such a list were
+  before. `xid ` is the vendor identifier.
 - `XMP_` wherever a file-level atom can be adds an XMP directory; Canon's `CNTH`
   gives `Mp4Directory` the date and time of its Exif thumbnail.
 - Text, subtitle and timecode tracks get the values of QuickTime's sample
