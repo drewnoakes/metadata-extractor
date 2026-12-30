@@ -324,8 +324,9 @@ public final class IsoBoxContext
      * skipping everything else. A range in a box the walk has kept (see
      * {@link IsoBoxReader#getLocatingPaths}) is read once the top-level box being read is done,
      * together with the others asked for until then, in input order. A range the walk has already passed
-     * is read by position at the end when the input allows that (see {@link IsoInput}), and is
-     * reported as not read otherwise.
+     * is read by position when the input allows that (see {@link IsoInput}): before the walk
+     * hands out a range further on, or at the end. Otherwise it is reported as not read. Once a
+     * reader ends the walk (see {@link #stop}), no further range is read or reported.
      */
     public void requestRange(long offset, long length, @NotNull RangeReader reader)
     {
