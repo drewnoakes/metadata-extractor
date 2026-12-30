@@ -206,6 +206,45 @@ public class TiffTraversalTest
         }
     }
 
+    @Test
+    public void testCameraExifAfterImageSubIfd() throws Exception
+    {
+        // SubIFDs (0x014A) precede the Exif pointer (0x8769), so both become ExifSubIFDDirectory
+        // children of IFD0 and the image SubIFD is visited first.
+        ByteBuffer data = createTiff(160);
+        data.putShort((short)3);
+        data.putShort((short)ExifDirectoryBase.TAG_MAKE).putShort((short)2).putInt(4);
+        data.put(new byte[] { 'C', 'a', 'm', 0 });
+        putTag(data, ExifDirectoryBase.TAG_SUB_IFD_OFFSET, 50);
+        putTag(data, ExifIFD0Directory.TAG_EXIF_SUB_IFD_OFFSET, 92);
+        data.putInt(118);
+
+        data.putShort((short)3);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_WIDTH, 4000);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_HEIGHT, 3000);
+        putTag(data, ExifDirectoryBase.TAG_STRIP_OFFSETS, 1);
+        data.putInt(0);
+
+        data.putShort((short)1);
+        data.putShort((short)ExifDirectoryBase.TAG_EXPOSURE_TIME).putShort((short)5).putInt(1).putInt(110);
+        data.putInt(0).putInt(1).putInt(125);
+
+        data.putShort((short)3);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_WIDTH, 160);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_HEIGHT, 120);
+        putTag(data, ExifDirectoryBase.TAG_STRIP_OFFSETS, 2);
+        data.putInt(0);
+
+        Metadata metadata = TiffMetadataReader.readMetadata(new ByteArrayReader(data.array()));
+        assertFalse(metadata.hasErrors());
+        assertEquals(2, metadata.getDirectoriesOfType(ExifSubIFDDirectory.class).size());
+        assertFalse(metadata.containsDirectoryOfType(ExifImageDirectory.class));
+        ExifThumbnailDirectory thumbnail = metadata.getFirstDirectoryOfType(ExifThumbnailDirectory.class);
+        assertNotNull(thumbnail);
+        assertSame(metadata.getFirstDirectoryOfType(ExifIFD0Directory.class), thumbnail.getParent());
+        assertEquals(160, thumbnail.getInt(ExifDirectoryBase.TAG_IMAGE_WIDTH));
+    }
+
     private static ByteBuffer createImagePair(int subfileType)
     {
         ByteBuffer data = createTiff(8 + 42 + 54);

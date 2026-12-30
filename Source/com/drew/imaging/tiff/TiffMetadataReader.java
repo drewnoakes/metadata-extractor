@@ -105,8 +105,16 @@ public class TiffMetadataReader
         if (isPage(first, false))
             return false;
 
-        ExifSubIFDDirectory exif = metadata.getFirstDirectoryOfType(ExifSubIFDDirectory.class);
-        return first.containsTag(ExifDirectoryBase.TAG_MAKE) && exif != null && exif.containsTag(ExifDirectoryBase.TAG_EXPOSURE_TIME);
+        if (!first.containsTag(ExifDirectoryBase.TAG_MAKE))
+            return false;
+
+        // Image SubIFDs and the Exif SubIFD share a directory type, and image SubIFDs
+        // (tag 0x014A) are visited before the Exif pointer (tag 0x8769).
+        for (ExifSubIFDDirectory exif : metadata.getDirectoriesOfType(ExifSubIFDDirectory.class)) {
+            if (exif.getParent() == first && exif.containsTag(ExifDirectoryBase.TAG_EXPOSURE_TIME))
+                return true;
+        }
+        return false;
     }
 
     private static boolean isPage(@NotNull Directory directory, boolean inferFromLayout)
