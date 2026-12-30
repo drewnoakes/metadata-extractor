@@ -100,6 +100,8 @@ QuickTime file gets:
   `KeyValuePair` in the order of the file, as `PngDirectory` keeps textual
   chunks, with the value as text. Only values that are text or a number are
   kept; a directory without such a key has no list.
+  `QuickTimeMetadataDirectory.getKey(tag)` is the reverse of `getTagType(key)`,
+  so that every value of the directory can be named as the file names it.
 - The values of an iTunes-style list (`mdir`) are read by the same type
   indicator, so text is UTF-8 and a flag, count or ID with an integer type is a
   number (`cpil`, `tmpo`, `stik`, `plID` and others). Where the indicator is 0,

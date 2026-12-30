@@ -22,6 +22,8 @@ package com.drew.imaging.mp4;
 import com.drew.lang.KeyValuePair;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
+import com.drew.metadata.Tag;
+import com.drew.metadata.mov.QuickTimeDirectory;
 import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
 import com.drew.metadata.mp4.media.Mp4MediaDirectory;
 import com.drew.metadata.mp4.media.Mp4SoundDirectory;
@@ -35,6 +37,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -124,6 +127,25 @@ public class Mp4ReadersTest
         assertEquals("Apple", directory.getString(QuickTimeMetadataDirectory.TAG_MAKE));
         assertEquals(2, directory.getTagCount());
         assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testATagKnowsTheKeyItIsReadFrom() throws Exception
+    {
+        byte[] meta = box("meta", handler("mdta"), box("keys", int32(0), int32(1), key("com.apple.quicktime.make")),
+            box("ilst", box(int32(1), box("data", int32(1), int32(0), ascii("Apple")))));
+        byte[] list = box("meta", int32(0), handler("mdir"), box("ilst", box("\u00A9nam", box("data", int32(1), int32(0), ascii("Title")))));
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", meta, box("udta", list)))));
+
+        List<String> keys = new ArrayList<String>();
+        for (QuickTimeMetadataDirectory directory : metadata.getDirectoriesOfType(QuickTimeMetadataDirectory.class)) {
+            for (Tag tag : directory.getTags())
+                keys.add(QuickTimeMetadataDirectory.getKey(tag.getTagType()) + "=" + tag.getDescription());
+        }
+        assertEquals("[com.apple.quicktime.make=Apple, \u00A9nam=Title]", keys.toString());
+        assertEquals(Integer.valueOf(QuickTimeMetadataDirectory.TAG_MAKE), QuickTimeMetadataDirectory.getTagType("com.apple.quicktime.make"));
+        assertNull(QuickTimeMetadataDirectory.getKey(QuickTimeMetadataDirectory.TAG_OTHER_KEYS));
+        assertNull(QuickTimeMetadataDirectory.getKey(QuickTimeDirectory.TAG_MAJOR_BRAND));
     }
 
     @Test

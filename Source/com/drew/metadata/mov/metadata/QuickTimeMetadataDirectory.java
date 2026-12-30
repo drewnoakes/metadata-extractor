@@ -24,6 +24,7 @@ import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.mov.QuickTimeDirectory;
 
 import java.util.HashMap;
+import java.util.Map;
 
 /**
  * @author Payton Garland
@@ -99,6 +100,19 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
     public static Integer getTagType(@NotNull String key)
     {
         return _tagIntegerMap.get(key);
+    }
+
+    private static final HashMap<Integer, String> _tagKeyMap = new HashMap<Integer, String>();
+
+    /**
+     * The key a tag is read from, the reverse of {@link #getTagType}: the key of a {@code keys}
+     * box, such as {@code com.apple.quicktime.make}, or the atom type of an iTunes-style list,
+     * such as {@code ©nam}. {@code null} for a tag no key maps to.
+     */
+    @Nullable
+    public static String getKey(int tagType)
+    {
+        return _tagKeyMap.get(tagType);
     }
 
     static
@@ -259,6 +273,9 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
         _tagNameMap.put(TAG_SPATIAL_FORMAT_VERSION, "Spatial Format Version");
         _tagNameMap.put(TAG_SPATIAL_AGGRESSORS_SEEN, "Spatial Aggressors Seen");
         _tagNameMap.put(TAG_OTHER_KEYS, "Other Keys");
+
+        for (Map.Entry<String, Integer> entry : _tagIntegerMap.entrySet())
+            _tagKeyMap.put(entry.getValue(), entry.getKey());
 
         _tagNameMap.put(0x0400, "iTunes Info");
         _tagNameMap.put(0x0401, "Parent Short Title");
