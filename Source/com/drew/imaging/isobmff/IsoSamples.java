@@ -95,12 +95,26 @@ public final class IsoSamples
         /** {@link #edits} resolved for the first sample, when both time scales are known. */
         @Nullable
         Edits resolvedEdits;
+        @Nullable
+        byte[] sampleEntry;
         int samples;
         long time;
         /** Whether the track holds more samples than are read; reported at the end of the walk. */
         boolean capped;
 
         Track() {}
+
+        /**
+         * The first sample entry of {@code stsd} after its size and type: six reserved bytes and
+         * the data reference index, then the fields and boxes of its format, such as the
+         * {@code avcC} of an {@code avc1} entry or the {@code keys} of a {@code mebx} entry. At
+         * most 64 KiB of it are kept. {@code null} when {@code stsd} has no entry.
+         */
+        @Nullable
+        public byte[] getSampleEntry()
+        {
+            return sampleEntry;
+        }
 
         /** The handler type from {@code mdia/hdlr}, such as {@code vide}, {@code soun}, {@code text} or {@code meta}. */
         @Nullable
@@ -441,6 +455,9 @@ public final class IsoSamples
 
     /** Those of {@code readers} that accept {@code track}. */
     @NotNull
+    /** The most of a sample entry that is kept for {@link Track#getSampleEntry}. */
+    private static final int MAX_SAMPLE_ENTRY = 64 * 1024;
+
     private static List<SampleReader> accepting(@NotNull List<SampleReader> readers, @NotNull Track track)
     {
         List<SampleReader> accepting = new ArrayList<SampleReader>(1);
@@ -489,10 +506,14 @@ public final class IsoSamples
             track.handlerType = payload.getString(4);
         } else if (type.equals("stsd")) {
             if (payload.getUInt32() > 0) {
-                payload.skip(4);
+                long entrySize = payload.getUInt32();
                 track.format = payload.getString(4);
+                if (entrySize >= 8)
+                    track.sampleEntry = payload.getBytes((int) Math.min(Math.min(entrySize - 8, remaining(box)), MAX_SAMPLE_ENTRY));
             }
             track.readers = accepting(readers, track);
+            if (track.readers.isEmpty())
+                track.sampleEntry = null;
         } else if (type.equals("elst")) {
             int entrySize = version == 1 ? 20 : 12;
             int count = (int) Math.min(Math.min(payload.getUInt32(), maxSamples), remaining(box) / entrySize);

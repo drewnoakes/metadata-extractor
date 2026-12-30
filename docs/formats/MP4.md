@@ -175,6 +175,12 @@ resolved once per track, so a sample finds its edit without walking the list. A
 composition or presentation time that does not fit a signed 64-bit number is
 -1 as well.
 
+`Track.getSampleEntry()` gives a sample reader the track's first sample
+description after its size and type, for what the format keeps there and the
+samples need, such as the NAL length size in `avcC` or the keys of a `mebx`
+entry. At most 64 KiB of it are kept, and only for a track a sample reader
+accepts.
+
 Known limits:
 
 - A track is identified by the format of its first sample description. The
