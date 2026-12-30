@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata;
@@ -377,7 +376,7 @@ public class TagDescriptor<T extends Directory>
             format.setRoundingMode(RoundingMode.HALF_UP);
             return format.format(fApexPower) + " sec";
         } else {
-            int apexPower = (int)((Math.exp(apexValue * Math.log(2))));
+            int apexPower = (int)Math.round(Math.exp(apexValue * Math.log(2)));
             return "1/" + apexPower + " sec";
         }
     }

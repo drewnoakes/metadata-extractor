@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.lang;
@@ -58,6 +57,11 @@ public class RationalTest
     {
         Rational rational = new Rational(1, 3);
         assertEquals("1/3", rational.toString());
+
+        // Sign should be in numerator, not denominator
+        assertEquals("-1/2", new Rational(1, -2).toString());
+        assertEquals("1/2", new Rational(-1, -2).toString());
+        assertEquals("-1/2", new Rational(-1, 2).toString());
     }
 
     @Test

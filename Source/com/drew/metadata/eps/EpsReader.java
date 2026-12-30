@@ -80,7 +80,7 @@ public class EpsReader
                     // Get Tiff metadata
                     try {
                         ByteArrayReader byteArrayReader = new ByteArrayReader(reader.getBytes(tifOffset, tifSize));
-                        new TiffReader().processTiff(byteArrayReader, new PhotoshopTiffHandler(metadata, null), 0);
+                        new TiffReader().processTiff(byteArrayReader, new PhotoshopTiffHandler(metadata, directory), 0);
                     } catch (TiffProcessingException ex) {
                         directory.addError("Unable to process TIFF data: " + ex.getMessage());
                     }
@@ -146,11 +146,11 @@ public class EpsReader
 
             // Some comments will both have a value and signify a new block to follow
             if (name.equals("%BeginPhotoshop")) {
-                extractPhotoshopData(metadata, reader);
+                extractPhotoshopData(metadata, reader, directory);
             } else if (name.equals("%%BeginICCProfile")) {
-                extractIccData(metadata, reader);
+                extractIccData(metadata, reader, directory);
             } else if (name.equals("%begin_xml_packet")) {
-                extractXmpData(metadata, reader);
+                extractXmpData(metadata, reader, directory);
             }
         }
     }
@@ -229,33 +229,33 @@ public class EpsReader
     /**
      * Decodes a commented hex section, and uses {@link PhotoshopReader} to decode the resulting data.
      */
-    private static void extractPhotoshopData(@NotNull final Metadata metadata, @NotNull SequentialReader reader) throws IOException
+    private static void extractPhotoshopData(@NotNull final Metadata metadata, @NotNull SequentialReader reader, @NotNull EpsDirectory directory) throws IOException
     {
         byte[] buffer = decodeHexCommentBlock(reader);
 
         if (buffer != null)
-            new PhotoshopReader().extract(new SequentialByteArrayReader(buffer), buffer.length, metadata);
+            new PhotoshopReader().extract(new SequentialByteArrayReader(buffer), buffer.length, metadata, directory);
     }
 
     /**
      * Decodes a commented hex section, and uses {@link IccReader} to decode the resulting data.
      */
-    private static void extractIccData(@NotNull final Metadata metadata, @NotNull SequentialReader reader) throws IOException
+    private static void extractIccData(@NotNull final Metadata metadata, @NotNull SequentialReader reader, @NotNull EpsDirectory directory) throws IOException
     {
         byte[] buffer = decodeHexCommentBlock(reader);
 
         if (buffer != null)
-            new IccReader().extract(new ByteArrayReader(buffer), metadata);
+            new IccReader().extract(new ByteArrayReader(buffer), metadata, directory);
     }
 
     /**
      * Extracts an XMP xpacket, and uses {@link XmpReader} to decode the resulting data.
      */
-    private static void extractXmpData(@NotNull final Metadata metadata, @NotNull SequentialReader reader) throws IOException
+    private static void extractXmpData(@NotNull final Metadata metadata, @NotNull SequentialReader reader, @NotNull EpsDirectory directory) throws IOException
     {
         byte[] bytes = readUntil(reader, "<?xpacket end=\"w\"?>".getBytes());
         String xmp = new String(bytes, Charsets.UTF_8);
-        new XmpReader().extract(xmp, metadata);
+        new XmpReader().extract(xmp, metadata, directory);
     }
 
     /**

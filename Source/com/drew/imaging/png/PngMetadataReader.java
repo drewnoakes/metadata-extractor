@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging.png;
@@ -24,12 +23,14 @@ import com.drew.imaging.tiff.TiffProcessingException;
 import com.drew.imaging.tiff.TiffReader;
 import com.drew.lang.*;
 import com.drew.lang.annotations.NotNull;
+import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.ErrorDirectory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.StringValue;
 import com.drew.metadata.exif.ExifTiffHandler;
 import com.drew.metadata.file.FileSystemMetadataReader;
 import com.drew.metadata.icc.IccReader;
+import com.drew.metadata.iptc.IptcReader;
 import com.drew.metadata.png.PngChromaticitiesDirectory;
 import com.drew.metadata.png.PngDirectory;
 import com.drew.metadata.xmp.XmpReader;
@@ -59,6 +60,12 @@ public class PngMetadataReader
      */
     private static Charset _latin1Encoding = Charsets.ISO_8859_1;
     private static Charset _utf8Encoding = Charsets.UTF_8;
+
+    /**
+     * The maximum total number of bytes inflated from the compressed (iCCP, zTXt and iTXt) chunks of a single PNG.
+     * Deflate can expand data by more than 1000:1, so a chunk's compressed length does not bound its inflated length.
+     */
+    private static final int MAX_INFLATED_BYTE_COUNT = 16 * 1024 * 1024;
 
     static
     {
@@ -103,10 +110,11 @@ public class PngMetadataReader
         Iterable<PngChunk> chunks = new PngChunkReader().extract(new StreamReader(inputStream), _desiredChunkTypes);
 
         Metadata metadata = new Metadata();
+        InflateBudget inflateBudget = new InflateBudget();
 
         for (PngChunk chunk : chunks) {
             try {
-                processChunk(metadata, chunk);
+                processChunk(metadata, chunk, inflateBudget);
             } catch (Exception e) {
                 metadata.addDirectory(new ErrorDirectory("Exception reading PNG chunk: " + e.getMessage()));
             }
@@ -115,7 +123,7 @@ public class PngMetadataReader
         return metadata;
     }
 
-    private static void processChunk(@NotNull Metadata metadata, @NotNull PngChunk chunk) throws PngProcessingException, IOException
+    private static void processChunk(@NotNull Metadata metadata, @NotNull PngChunk chunk, @NotNull InflateBudget inflateBudget) throws PngProcessingException, IOException
     {
         PngChunkType chunkType = chunk.getType();
         byte[] bytes = chunk.getBytes();
@@ -177,10 +185,8 @@ public class PngMetadataReader
                 int bytesLeft = bytes.length - (profileNameBytes.length + 1 + 1);
                 byte[] compressedProfile = reader.getBytes(bytesLeft);
 
-                try {
-                    InflaterInputStream inflateStream = new InflaterInputStream(new ByteArrayInputStream(compressedProfile));
-                    new IccReader().extract(new RandomAccessStreamReader(inflateStream), metadata, directory);
-                    inflateStream.close();
+                try (InputStream inflateStream = inflateBudget.limit(new InflaterInputStream(new ByteArrayInputStream(compressedProfile)))) {
+                    new IccReader().extract(inflateBudget.iccReader(inflateStream), metadata, directory);
                 } catch(java.util.zip.ZipException zex) {
                     directory.addError(String.format("Exception decompressing PNG iCCP chunk : %s", zex.getMessage()));
                     metadata.addDirectory(directory);
@@ -204,11 +210,23 @@ public class PngMetadataReader
             // total bytes length - (Keyword length + null byte)
             int bytesLeft = bytes.length - (keywordsv.getBytes().length + 1);
             StringValue value = reader.getNullTerminatedStringValue(bytesLeft, _latin1Encoding, false);
-            List<KeyValuePair> textPairs = new ArrayList<KeyValuePair>();
-            textPairs.add(new KeyValuePair(keyword, value));
-            PngDirectory directory = new PngDirectory(PngChunkType.tEXt);
-            directory.setObject(PngDirectory.TAG_TEXTUAL_DATA, textPairs);
-            metadata.addDirectory(directory);
+
+            if (keyword.equals("Raw profile type iptc")) {
+                byte[] iptcBytes = decodeRawProfile(value.toString());
+                if (iptcBytes != null) {
+                    new IptcReader().extract(new SequentialByteArrayReader(iptcBytes), metadata, iptcBytes.length);
+                } else {
+                    PngDirectory directory = new PngDirectory(PngChunkType.tEXt);
+                    directory.addError("Could not decode IPTC raw profile data");
+                    metadata.addDirectory(directory);
+                }
+            } else {
+                List<KeyValuePair> textPairs = new ArrayList<KeyValuePair>();
+                textPairs.add(new KeyValuePair(keyword, value));
+                PngDirectory directory = new PngDirectory(PngChunkType.tEXt);
+                directory.setObject(PngDirectory.TAG_TEXTUAL_DATA, textPairs);
+                metadata.addDirectory(directory);
+            }
         } else if (chunkType.equals(PngChunkType.zTXt)) {
             SequentialReader reader = new SequentialByteArrayReader(bytes);
 
@@ -222,8 +240,8 @@ public class PngMetadataReader
             int bytesLeft = bytes.length - (keywordsv.getBytes().length + 1 + 1);
             byte[] textBytes = null;
             if (compressionMethod == 0) {
-                try {
-                    textBytes = StreamUtil.readAllBytes(new InflaterInputStream(new ByteArrayInputStream(bytes, bytes.length - bytesLeft, bytesLeft)));
+                try (InputStream inflateStream = inflateBudget.limit(new InflaterInputStream(new ByteArrayInputStream(bytes, bytes.length - bytesLeft, bytesLeft)))) {
+                    textBytes = StreamUtil.readAllBytes(inflateStream);
                 } catch(java.util.zip.ZipException zex) {
                     PngDirectory directory = new PngDirectory(PngChunkType.zTXt);
                     directory.addError(String.format("Exception decompressing PNG zTXt chunk with keyword \"%s\": %s", keyword, zex.getMessage()));
@@ -238,6 +256,15 @@ public class PngMetadataReader
                 if (keyword.equals("XML:com.adobe.xmp")) {
                     // NOTE in testing images, the XMP has parsed successfully, but we are not extracting tags from it as necessary
                     new XmpReader().extract(textBytes, metadata);
+                } else if (keyword.equals("Raw profile type iptc")) {
+                    byte[] iptcBytes = decodeRawProfile(new String(textBytes, _latin1Encoding));
+                    if (iptcBytes != null) {
+                        new IptcReader().extract(new SequentialByteArrayReader(iptcBytes), metadata, iptcBytes.length);
+                    } else {
+                        PngDirectory directory = new PngDirectory(PngChunkType.zTXt);
+                        directory.addError("Could not decode IPTC raw profile data");
+                        metadata.addDirectory(directory);
+                    }
                 } else {
                     List<KeyValuePair> textPairs = new ArrayList<KeyValuePair>();
                     textPairs.add(new KeyValuePair(keyword, new StringValue(textBytes, _latin1Encoding)));
@@ -266,8 +293,8 @@ public class PngMetadataReader
                 textBytes = reader.getNullTerminatedBytes(bytesLeft, false);
             } else if (compressionFlag == 1) {
                 if (compressionMethod == 0) {
-                    try {
-                        textBytes = StreamUtil.readAllBytes(new InflaterInputStream(new ByteArrayInputStream(bytes, bytes.length - bytesLeft, bytesLeft)));
+                    try (InputStream inflateStream = inflateBudget.limit(new InflaterInputStream(new ByteArrayInputStream(bytes, bytes.length - bytesLeft, bytesLeft)))) {
+                        textBytes = StreamUtil.readAllBytes(inflateStream);
                     } catch(java.util.zip.ZipException zex) {
                         PngDirectory directory = new PngDirectory(PngChunkType.iTXt);
                         directory.addError(String.format("Exception decompressing PNG iTXt chunk with keyword \"%s\": %s", keyword, zex.getMessage()));
@@ -288,6 +315,15 @@ public class PngMetadataReader
                 if (keyword.equals("XML:com.adobe.xmp")) {
                     // NOTE in testing images, the XMP has parsed successfully, but we are not extracting tags from it as necessary
                     new XmpReader().extract(textBytes, metadata);
+                } else if (keyword.equals("Raw profile type iptc")) {
+                    byte[] iptcBytes = decodeRawProfile(new String(textBytes, _utf8Encoding));
+                    if (iptcBytes != null) {
+                        new IptcReader().extract(new SequentialByteArrayReader(iptcBytes), metadata, iptcBytes.length);
+                    } else {
+                        PngDirectory directory = new PngDirectory(PngChunkType.iTXt);
+                        directory.addError("Could not decode IPTC raw profile data");
+                        metadata.addDirectory(directory);
+                    }
                 } else {
                     List<KeyValuePair> textPairs = new ArrayList<KeyValuePair>();
                     textPairs.add(new KeyValuePair(keyword, new StringValue(textBytes, _utf8Encoding)));
@@ -341,6 +377,146 @@ public class PngMetadataReader
                 directory.addError(ex.getMessage());
                 metadata.addDirectory(directory);
             }
+        }
+    }
+
+    /**
+     * Decodes a "raw profile" as stored in a PNG text chunk. This format is used by ImageMagick/GIMP to embed
+     * binary data (such as IPTC) in PNG text chunks. The format is:
+     * <pre>
+     * \n
+     * &lt;type&gt;\n
+     * &lt;      length&gt;\n
+     * &lt;hex data&gt;\n
+     * </pre>
+     *
+     * @param rawProfile the raw profile string
+     * @return the decoded binary data, or {@code null} if the profile could not be decoded
+     */
+    @Nullable
+    private static byte[] decodeRawProfile(String rawProfile)
+    {
+        String[] lines = rawProfile.split("\\r\\n|\\r|\\n");
+
+        if (lines.length < 3) {
+            return null;
+        }
+
+        // Line 0 is empty, line 1 is the type identifier, line 2 is the length
+        int expectedByteCount;
+        try {
+            expectedByteCount = Integer.parseInt(lines[2].trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+
+        // Remaining lines are hex-encoded data
+        StringBuilder hexBuilder = new StringBuilder();
+        for (int i = 3; i < lines.length; i++) {
+            hexBuilder.append(lines[i].trim());
+        }
+
+        String hexString = hexBuilder.toString();
+        if (hexString.length() != expectedByteCount * 2) {
+            return null;
+        }
+
+        byte[] result = new byte[expectedByteCount];
+        for (int i = 0; i < expectedByteCount; i++) {
+            int high = Character.digit(hexString.charAt(i * 2), 16);
+            int low = Character.digit(hexString.charAt(i * 2 + 1), 16);
+            if (high == -1 || low == -1) {
+                return null;
+            }
+            result[i] = (byte) ((high << 4) | low);
+        }
+
+        return result;
+    }
+
+    /**
+     * Counts the bytes inflated from the compressed chunks of a single PNG, and the ICC tag data copied from them,
+     * failing once their total exceeds a limit.
+     */
+    private static final class InflateBudget
+    {
+        private long _remainingByteCount = MAX_INFLATED_BYTE_COUNT;
+
+        @NotNull
+        InputStream limit(@NotNull InputStream stream)
+        {
+            return new FilterInputStream(stream)
+            {
+                @Override
+                public int read() throws IOException
+                {
+                    checkRemaining();
+                    int b = super.read();
+                    if (b != -1)
+                        consume(1);
+                    return b;
+                }
+
+                @Override
+                public int read(byte[] buffer, int offset, int length) throws IOException
+                {
+                    if (length > 0)
+                        checkRemaining();
+                    int bytesRead = super.read(buffer, offset, (int)Math.min(length, _remainingByteCount + 1));
+                    if (bytesRead > 0)
+                        consume(bytesRead);
+                    return bytesRead;
+                }
+
+                @Override
+                public long skip(long n) throws IOException
+                {
+                    if (n > 0)
+                        checkRemaining();
+                    long bytesSkipped = super.skip(Math.min(n, _remainingByteCount + 1));
+                    if (bytesSkipped > 0)
+                        consume(bytesSkipped);
+                    return bytesSkipped;
+                }
+            };
+        }
+
+        /**
+         * Charges ICC tag copies to the budget, as overlapping tag ranges can copy far more than was inflated.
+         */
+        @NotNull
+        RandomAccessStreamReader iccReader(@NotNull InputStream stream)
+        {
+            return new RandomAccessStreamReader(stream)
+            {
+                @Override
+                public byte[] getBytes(int index, int count) throws IOException
+                {
+                    validateIndex(index, count);
+                    if (count > 0)
+                        consume(count);
+                    return super.getBytes(index, count);
+                }
+            };
+        }
+
+        private void checkRemaining() throws java.util.zip.ZipException
+        {
+            if (_remainingByteCount < 0)
+                throw exceeded();
+        }
+
+        private void consume(long byteCount) throws java.util.zip.ZipException
+        {
+            _remainingByteCount -= byteCount;
+            if (_remainingByteCount < 0)
+                throw exceeded();
+        }
+
+        @NotNull
+        private static java.util.zip.ZipException exceeded()
+        {
+            return new java.util.zip.ZipException(String.format("Decompressed PNG chunk data exceeds the limit of %d bytes", MAX_INFLATED_BYTE_COUNT));
         }
     }
 }

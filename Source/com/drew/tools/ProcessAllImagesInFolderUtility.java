@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 
@@ -210,6 +209,10 @@ public class ProcessAllImagesInFolderUtility
                 "m4a",
                 "m4v",
                 "mj2",
+                "mk3d",
+                "mka",
+                "mks",
+                "mkv",
                 "mov",
                 "mp3",
                 "mp4",
@@ -232,6 +235,7 @@ public class ProcessAllImagesInFolderUtility
                 "tif",
                 "tiff",
                 "wav",
+                "webm",
                 "webp",
                 "x3f"));
 
@@ -503,7 +507,7 @@ public class ProcessAllImagesInFolderUtility
             BufferedInputStream stream = null;
             try {
                 stream = new BufferedInputStream(new FileInputStream(file));
-                FileType fileType = FileTypeDetector.detectFileType(stream);
+                FileType fileType = FileTypeDetector.detectFileType(stream, file.getName());
                 writer.write(String.format("TYPE: %s" + NEW_LINE, fileType.toString().toUpperCase()));
                 writer.write(NEW_LINE);
             } finally {
@@ -519,7 +523,7 @@ public class ProcessAllImagesInFolderUtility
         {
             if (writer != null) {
                 writer.write("Generated using metadata-extractor" + NEW_LINE);
-                writer.write("https://drewnoakes.com/code/exif/" + NEW_LINE);
+                writer.write("https://github.com/drewnoakes/metadata-extractor/" + NEW_LINE);
                 writer.flush();
                 writer.close();
             }
@@ -661,7 +665,7 @@ public class ProcessAllImagesInFolderUtility
                 });
 
                 for (Row row : rows) {
-                    writer.write(String.format("[%s](https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/master/%s/%s)|%s|%s|%d|%s|%s|%s|[metadata](https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/master/%s/metadata/%s.txt)\n",
+                    writer.write(String.format("[%s](https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/main/%s/%s)|%s|%s|%d|%s|%s|%s|[metadata](https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/main/%s/metadata/%s.txt)\n",
                             row.file.getName(),
                             row.relativePath,
                             StringUtil.urlEncode(row.file.getName()),

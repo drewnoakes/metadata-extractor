@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.heif.boxes;
@@ -41,7 +40,7 @@ public class HandlerBox extends FullBox
         reader.skip(4); // Pre-defined
         handlerType = reader.getString(4);
         reader.skip(12); // Reserved
-        name = reader.getNullTerminatedString((int)box.size - 32, Charsets.UTF_8, false);
+        name = reader.getNullTerminatedString((int)box.size - box.headerSize - 24, Charsets.UTF_8, false);
     }
 
     public String getHandlerType()

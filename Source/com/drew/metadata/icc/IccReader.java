@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.icc;
@@ -32,10 +31,16 @@ import com.drew.metadata.Metadata;
 import com.drew.metadata.MetadataReader;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Reads an ICC profile.
+ * Profiles larger than 16 MiB are rejected to bound buffering of compressed profiles.
+ * Shared tag data is reused, and total copied tag data is limited to the declared profile size.
  * <p>
  * More information about ICC:
  * <ul>
@@ -50,6 +55,10 @@ import java.util.Collections;
 public class IccReader implements JpegSegmentMetadataReader, MetadataReader
 {
     public static final String JPEG_SEGMENT_PREAMBLE = "ICC_PROFILE";
+    // The JPEG segment header is 14 bytes, while "ICC_PROFILE" is 11
+    private static final int JPEG_SEGMENT_HEADER_LENGTH = 14;
+    private static final int MAX_PROFILE_BYTE_COUNT = 16 * 1024 * 1024;
+    private static final int MAX_TAG_COUNT = 4096;
 
     @NotNull
     public Iterable<JpegSegmentType> getSegmentTypes()
@@ -63,7 +72,8 @@ public class IccReader implements JpegSegmentMetadataReader, MetadataReader
 
         // ICC data can be spread across multiple JPEG segments.
         // We concat them together in this buffer for later processing.
-        byte[] buffer = null;
+        List<byte[]> iccSegments = new ArrayList<byte[]>();
+        long totalLength = 0;
 
         for (byte[] segmentBytes : segments) {
             // Skip any segments that do not contain the required preamble
@@ -71,22 +81,37 @@ public class IccReader implements JpegSegmentMetadataReader, MetadataReader
                 continue;
 
             // NOTE we ignore three bytes here -- are they useful for anything?
-
-            // Grow the buffer
-            if (buffer == null) {
-                buffer = new byte[segmentBytes.length - 14];
-                // skip the first 14 bytes
-                System.arraycopy(segmentBytes, 14, buffer, 0, segmentBytes.length - 14);
-            } else {
-                byte[] newBuffer = new byte[buffer.length + segmentBytes.length - 14];
-                System.arraycopy(buffer, 0, newBuffer, 0, buffer.length);
-                System.arraycopy(segmentBytes, 14, newBuffer, buffer.length, segmentBytes.length - 14);
-                buffer = newBuffer;
+            if (segmentBytes.length < JPEG_SEGMENT_HEADER_LENGTH) {
+                addError(metadata, "ICC JPEG segment is shorter than its header.");
+                return;
             }
+            totalLength += segmentBytes.length - JPEG_SEGMENT_HEADER_LENGTH;
+            if (totalLength > MAX_PROFILE_BYTE_COUNT) {
+                addError(metadata, "ICC profile exceeds the 16 MiB size limit.");
+                return;
+            }
+            iccSegments.add(segmentBytes);
         }
 
-        if (buffer != null)
-            extract(new ByteArrayReader(buffer), metadata);
+        if (iccSegments.isEmpty())
+            return;
+
+        byte[] buffer = new byte[(int) totalLength];
+        int position = 0;
+        for (byte[] segmentBytes : iccSegments) {
+            int length = segmentBytes.length - JPEG_SEGMENT_HEADER_LENGTH;
+            System.arraycopy(segmentBytes, JPEG_SEGMENT_HEADER_LENGTH, buffer, position, length);
+            position += length;
+        }
+
+        extract(new ByteArrayReader(buffer), metadata);
+    }
+
+    private static void addError(@NotNull Metadata metadata, @NotNull String message)
+    {
+        IccDirectory directory = new IccDirectory();
+        directory.addError(message);
+        metadata.addDirectory(directory);
     }
 
     public void extract(@NotNull final RandomAccessReader reader, @NotNull final Metadata metadata)
@@ -106,6 +131,8 @@ public class IccReader implements JpegSegmentMetadataReader, MetadataReader
         try {
             int profileByteCount = reader.getInt32(IccDirectory.TAG_PROFILE_BYTE_COUNT);
             directory.setInt(IccDirectory.TAG_PROFILE_BYTE_COUNT, profileByteCount);
+            if (profileByteCount < IccDirectory.TAG_TAG_COUNT + 4 || profileByteCount > MAX_PROFILE_BYTE_COUNT)
+                throw new IOException("Invalid or unsupported ICC profile size: " + profileByteCount);
 
             // For these tags, the int value of the tag is in fact it's offset within the buffer.
             set4ByteString(directory, IccDirectory.TAG_CMM_TYPE, reader);
@@ -141,13 +168,31 @@ public class IccReader implements JpegSegmentMetadataReader, MetadataReader
             // Process 'ICC tags'
             int tagCount = reader.getInt32(IccDirectory.TAG_TAG_COUNT);
             directory.setInt(IccDirectory.TAG_TAG_COUNT, tagCount);
+            if (tagCount < 0 || tagCount > (profileByteCount - IccDirectory.TAG_TAG_COUNT - 4) / 12)
+                throw new IOException("ICC tag table exceeds profile size");
+            if (tagCount > MAX_TAG_COUNT)
+                throw new IOException("ICC tag count exceeds supported limit: " + tagCount);
 
+            Map<Long, byte[]> tagData = new HashMap<Long, byte[]>();
+            int copiedByteCount = 0;
             for (int i = 0; i < tagCount; i++) {
                 int pos = IccDirectory.TAG_TAG_COUNT + 4 + i * 12;
                 int tagType = reader.getInt32(pos);
                 int tagPtr = reader.getInt32(pos + 4);
                 int tagLen = reader.getInt32(pos + 8);
-                byte[] b = reader.getBytes(tagPtr, tagLen);
+                if (tagPtr < 0 || tagLen < 0 || tagPtr > profileByteCount - tagLen)
+                    throw new IOException("ICC tag data exceeds profile size");
+
+                // ICC permits multiple tags to share the same data.
+                long key = ((long)tagPtr << 32) | tagLen;
+                byte[] b = tagData.get(key);
+                if (b == null) {
+                    if (tagLen > profileByteCount - copiedByteCount)
+                        throw new IOException("ICC tag data exceeds profile copy budget");
+                    b = reader.getBytes(tagPtr, tagLen);
+                    tagData.put(key, b);
+                    copiedByteCount += tagLen;
+                }
                 directory.setByteArray(tagType, b);
             }
         } catch (IOException ex) {
