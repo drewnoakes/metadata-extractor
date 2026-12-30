@@ -56,7 +56,11 @@ box is read where its path says it is: an `hdlr` or `minf` box outside
 `moov/trak/mdia` does not start a media directory. A box with several readers is
 read into memory once, up to 64 MiB by default
 (`IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD`);
-`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. A walk
+`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. The
+limit also holds for a reader that takes a payload whole
+(`IsoBoxContext.payloadBytes`), as the `uuid` reader does: a larger box is
+reported and not read. A reader that streams (`IsoBoxContext.payload`) reads a
+payload of any size. A walk
 reports at most 100 problems per file (`IsoBoxContext.MAX_ERRORS`); one notice
 then says that the rest are dropped.
 [Canon CR3](CR3.md) describes the limits and end-of-input behavior of the shared

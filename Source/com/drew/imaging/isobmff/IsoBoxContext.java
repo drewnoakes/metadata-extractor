@@ -413,12 +413,17 @@ public final class IsoBoxContext
         _walk.stopped = true;
     }
 
-    /** The rest of the payload as an array. */
+    /**
+     * The rest of the payload as an array. In a walk this fails, and the walk reports the box,
+     * when more bytes are left than the walk reads into memory at once
+     * ({@link IsoBoxReaders#DEFAULT_MAX_BUFFERED_PAYLOAD} unless the walk has another limit);
+     * {@link #payload()} streams a payload of any size.
+     */
     @NotNull
     public byte[] payloadBytes() throws IOException
     {
         if (_iterator != null)
-            return _iterator.payloadBytes();
+            return _iterator.payloadBytes(_walk.readers == null ? Long.MAX_VALUE : _walk.readers.maxBufferedPayload());
         SequentialReader payload = payload();
         return payload.getBytes((int) (_bytes.length - payload.getPosition()));
     }
