@@ -222,38 +222,46 @@ public final class IsoBoxReaders
     /** Reads {@code input} once from the start, then the pending ranges by position. */
     void read(@NotNull IsoInput.Seekable input, @NotNull IsoBoxContext root) throws IOException
     {
-        root._walk.seekable = true;
+        root._walk.seekable = input;
         try {
             walk(new IsoBoxIterator(new SeekingSequentialReader(input), -1), root);
-            if (!root._walk.stopped && hasPendingRanges(root))
-                seekRanges(input, root);
+            seekRanges(input, root, -1);
         } finally {
-            root._walk.seekable = false;
+            root._walk.seekable = null;
         }
         reportPendingRanges(root);
     }
 
-    /** Reads the pending ranges from {@code input} by position, in order. */
-    private void seekRanges(IsoInput.Seekable input, IsoBoxContext root) throws IOException
+    /**
+     * Reads the pending ranges that start before input offset {@code end} from {@code input} by
+     * position, in order, and those their readers ask for in turn; all of them if {@code end} is -1.
+     */
+    private void seekRanges(IsoInput.Seekable input, IsoBoxContext root, long end) throws IOException
     {
         long length = input.length();
-        for (Ranges.Range range : root._walk.ranges.takeAll()) {
-            if (root._walk.stopped)
+        Ranges pending = root._walk.ranges;
+        while (!root._walk.stopped) {
+            List<Ranges.Range> ranges = end == -1 ? pending.takeAll() : pending.take(0, end);
+            if (ranges.isEmpty())
                 return;
-            if (range.offset < 0 || range.length < 0 || range.length > length || range.offset > length - range.length) {
-                root.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) lies outside the input; skipped");
-                continue;
-            }
-            if (range.length > Math.min(_maxBufferedPayload, Integer.MAX_VALUE)) {
-                root.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) is too large to read into memory; skipped");
-                continue;
-            }
-            try {
-                byte[] bytes = new byte[(int) range.length];
-                input.read(range.offset, bytes, 0, bytes.length);
-                range.reader.read(root, new OffsetByteArrayReader(bytes, 0, 0));
-            } catch (IOException e) {
-                root.addError("Error reading range at input offset " + range.offset + ": " + e.getMessage(), e);
+            for (Ranges.Range range : ranges) {
+                if (root._walk.stopped)
+                    return;
+                if (range.offset < 0 || range.length < 0 || range.length > length || range.offset > length - range.length) {
+                    root.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) lies outside the input; skipped");
+                    continue;
+                }
+                if (range.length > Math.min(_maxBufferedPayload, Integer.MAX_VALUE)) {
+                    root.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) is too large to read into memory; skipped");
+                    continue;
+                }
+                try {
+                    byte[] bytes = new byte[(int) range.length];
+                    input.read(range.offset, bytes, 0, bytes.length);
+                    range.reader.read(root, new OffsetByteArrayReader(bytes, 0, 0));
+                } catch (IOException e) {
+                    root.addError("Error reading range at input offset " + range.offset + ": " + e.getMessage(), e);
+                }
             }
         }
     }
@@ -281,12 +289,14 @@ public final class IsoBoxReaders
         return !root._walk.ranges.isEmpty();
     }
 
-    /** Reports the ranges still unserved as one error and forgets them. */
+    /** Reports the ranges still unserved as one error and forgets them; a walk that a reader ended only forgets them. */
     private static void reportPendingRanges(@NotNull IsoBoxContext root)
     {
         if (!hasPendingRanges(root))
             return;
         List<Ranges.Range> ranges = root._walk.ranges.takeAll();
+        if (root._walk.stopped)
+            return;
         long bytes = 0;
         for (Ranges.Range range : ranges)
             bytes += range.length;
@@ -410,6 +420,11 @@ public final class IsoBoxReaders
                     }
                 }
             } else if (wanted) {
+                if (root._walk.seekable != null) {
+                    seekRanges(root._walk.seekable, root, box.payloadOffset);
+                    if (root._walk.stopped)
+                        return;
+                }
                 serve(boxes, new IsoBoxContext(parent, box), ranges.take(box.payloadOffset, end));
             }
         }
@@ -421,7 +436,7 @@ public final class IsoBoxReaders
          */
         private boolean keeps(IsoBoxContext root, IsoBoxContext parent, IsoBox box)
         {
-            return root._walk.locatingLeft > 0 && !root._walk.seekable && parent == root
+            return root._walk.locatingLeft > 0 && root._walk.seekable == null && parent == root
                 && box.payloadSize > 0 && box.payloadSize <= _maxBufferedPayload - root._walk.retainedBytes
                 && !box.type.equals("free") && !box.type.equals("skip");
         }

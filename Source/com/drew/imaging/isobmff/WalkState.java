@@ -39,8 +39,9 @@ final class WalkState
     /** The ranges asked for that lie in kept boxes, until the top-level box being read is done. */
     @NotNull
     final Ranges keptRanges = new Ranges();
-    /** Whether the walk can read ranges by position at the end. */
-    boolean seekable;
+    /** The input, when the walk can read ranges from it by position. */
+    @Nullable
+    IsoInput.Seekable seekable;
     /** How many of the walk's locating boxes (see {@link IsoBoxReader#getLocatingPaths}) have not been read yet. */
     int locatingLeft;
     /** Which of the walk's locating boxes have been read, by index. */
