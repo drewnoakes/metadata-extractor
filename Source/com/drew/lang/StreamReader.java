@@ -65,22 +65,29 @@ public class StreamReader extends SequentialReader
         return (byte)value;
     }
 
-    /** The first allocation of {@link #getBytes(int)}; the array then doubles as data arrives. */
-    private static final int INITIAL_CHUNK = 64 * 1024;
+    /** The largest count {@link #getBytes(int)} allocates without evidence that the data exists. */
+    private static final int TRUSTED_COUNT = 1024 * 1024;
 
     /**
-     * Reads {@code count} bytes. The array grows as data arrives, so a count taken from the
-     * input that is larger than the input fails at its end instead of being allocated up front.
+     * Reads {@code count} bytes. A count above {@link #TRUSTED_COUNT} that the stream does not
+     * report as available is read into an array that grows as data arrives, so a count taken from
+     * the input that is larger than the input fails at its end instead of being allocated up front.
      */
     @NotNull
     @Override
     public byte[] getBytes(int count) throws IOException
     {
-        byte[] bytes = new byte[Math.min(count, INITIAL_CHUNK)];
+        int shift = 0;
+        if (count > TRUSTED_COUNT && count > _stream.available()) {
+            while ((count >> shift) > TRUSTED_COUNT)
+                shift++;
+        }
+        // Sizes are count >> shift, so the last intermediate array is half the result, not nearly all of it
+        byte[] bytes = new byte[count >> shift];
         int totalBytesRead = 0;
         while (totalBytesRead != count) {
             if (totalBytesRead == bytes.length)
-                bytes = Arrays.copyOf(bytes, (int)Math.min(count, 2L * bytes.length));
+                bytes = Arrays.copyOf(bytes, count >> --shift);
             final int bytesRead = _stream.read(bytes, totalBytesRead, bytes.length - totalBytesRead);
             if (bytesRead == -1)
                 throw new EOFException("End of data reached.");
