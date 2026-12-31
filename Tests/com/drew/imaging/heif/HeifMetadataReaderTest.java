@@ -26,6 +26,7 @@ import com.drew.imaging.isobmff.IsoBoxReaders;
 import com.drew.imaging.isobmff.IsoItems;
 import com.drew.imaging.isobmff.IsoStandardLayout;
 import com.drew.imaging.mp4.Mp4MetadataReader;
+import com.drew.lang.SequentialByteArrayReader;
 import com.drew.lang.SequentialReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.metadata.Directory;
@@ -125,6 +126,20 @@ public class HeifMetadataReaderTest
         assertNotNull(directory);
         assertEquals("heic", directory.getString(HeifDirectory.TAG_MAJOR_BRAND));
         assertArrayEquals(new String[] {"mif1"}, directory.getStringArray(HeifDirectory.TAG_COMPATIBLE_BRANDS));
+    }
+
+    @Test
+    public void testReadMetadataFromSequentialReader()
+    {
+        byte[] ftyp = box("ftyp", concat(ascii("heic"), new byte[4], ascii("mif1")));
+        SequentialReader reader = new SequentialByteArrayReader(ftyp);
+        reader.setMotorolaByteOrder(false);
+
+        HeifDirectory directory = HeifMetadataReader.readMetadata(reader).getFirstDirectoryOfType(HeifDirectory.class);
+
+        assertNotNull(directory);
+        assertFalse(directory.hasErrors());
+        assertEquals("heic", directory.getString(HeifDirectory.TAG_MAJOR_BRAND));
     }
 
     @Test

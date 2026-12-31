@@ -20,9 +20,12 @@
 package com.drew.imaging.mp4;
 
 import com.drew.imaging.isobmff.IsoBoxContext;
+import com.drew.imaging.isobmff.IsoBoxIterator;
 import com.drew.imaging.isobmff.IsoBoxReader;
 import com.drew.imaging.isobmff.IsoBoxReaders;
 import com.drew.imaging.isobmff.IsoInput;
+import com.drew.lang.SequentialReader;
+import com.drew.lang.StreamReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.Metadata;
@@ -85,8 +88,15 @@ public class Mp4MetadataReader
     @NotNull
     public static Metadata readMetadata(@NotNull InputStream inputStream)
     {
+        return readMetadata(new StreamReader(inputStream));
+    }
+
+    /** Reads a caller-supplied reader positioned at the start of the file, with the same buffering as a stream. */
+    @NotNull
+    public static Metadata readMetadata(@NotNull SequentialReader reader)
+    {
         Metadata metadata = new Metadata();
-        DEFAULT_READERS.read(inputStream, newRoot(metadata, null));
+        DEFAULT_READERS.read(new IsoBoxIterator(reader, -1), newRoot(metadata, null));
         return metadata;
     }
 
