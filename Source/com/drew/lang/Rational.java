@@ -314,6 +314,9 @@ public class Rational extends java.lang.Number implements Comparable<Rational>, 
         long n = _numerator;
         long d = _denominator;
 
+        if (n == 0)
+            return new Rational(0, 1);
+
         long gcd = GCD(n, d);
         n /= gcd;
         d /= gcd;
