@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.exif;
@@ -218,7 +217,7 @@ public class GpsDirectory extends ExifDirectoryBase
         String dateTime = String.format(Locale.US, "%s %02d:%02d:%02.3f UTC",
             date, timeComponents[0].intValue(), timeComponents[1].intValue(), timeComponents[2].doubleValue());
         try {
-            DateFormat parser = new SimpleDateFormat("yyyy:MM:dd HH:mm:ss.S z");
+            DateFormat parser = new SimpleDateFormat("yyyy:MM:dd HH:mm:ss.S z", Locale.US);
             return parser.parse(dateTime);
         } catch (ParseException e) {
             return null;

@@ -18,6 +18,20 @@ Shared container terminology does not imply equivalent supported tags or media
 properties. Compare those individually against the specification and identical
 inputs before claiming a capability gap.
 
+Java's file-type detector needs 12 bytes for an `ftyp` signature, including its
+four-byte major brand. A classic QuickTime file without `ftyp` can be identified
+from a recognized leading atom's eight-byte header.
+
+## Directory relationships
+
+Java's media and metadata handler directories identify the concrete QuickTime
+directory whose handler selected them as their parent. Sibling tracks remain
+siblings beneath that directory; unknown handler types do not create a
+self-parent. These links provide logical file-level grouping beneath an
+aggregate QuickTime directory, not an exact atom-containment tree. This does not
+add a directory for every container atom or give Java the same directory layout
+as .NET.
+
 ## References
 
 - [QuickTime file format specification](https://developer.apple.com/library/archive/documentation/QuickTime/QTFF/)

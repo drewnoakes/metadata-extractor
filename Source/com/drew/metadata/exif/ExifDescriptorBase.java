@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 
@@ -587,7 +586,7 @@ public abstract class ExifDescriptorBase<T extends Directory> extends TagDescrip
         ret.append("[");
         for (int pos = 2; pos < end; pos++)
         {
-            if (pattern[pos] <= cfaColors.length - 1)
+            if (pattern[pos] >= 0 && pattern[pos] <= cfaColors.length - 1)
                 ret.append(cfaColors[pattern[pos]]);
             else
                 ret.append("Unknown");      // indicated pattern position is outside the array bounds
@@ -1145,7 +1144,7 @@ public abstract class ExifDescriptorBase<T extends Directory> extends TagDescrip
         {
             ret = new int[values.length];
             for (int i = 0; i < values.length; i++)
-                ret[i] = values[i];
+                ret[i] = values[i] & 0xFF;
             return ret;
         }
 
@@ -1179,7 +1178,7 @@ public abstract class ExifDescriptorBase<T extends Directory> extends TagDescrip
                 ret[1] = item1;
 
                 for (int i = 4; i < values.length; i++)
-                    ret[i - 2] = reader.getInt8(i);
+                    ret[i - 2] = reader.getInt8(i) & 0xFF;
             }
         } catch (IOException ex) {
             _directory.addError("IO exception processing data: " + ex.getMessage());

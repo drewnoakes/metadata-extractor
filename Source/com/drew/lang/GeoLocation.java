@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 
@@ -88,12 +87,15 @@ public final class GeoLocation
 
     /**
      * Converts a decimal degree angle into its corresponding DMS (degrees-minutes-seconds) component values, as
-     * a double array.
+     * a double array. For angles strictly between -1 and 0 degrees, the degrees component is negative zero
+     * to preserve the sign of the angle.
      */
     @NotNull
     public static double[] decimalToDegreesMinutesSeconds(double decimal)
     {
-        int d = (int)decimal;
+        double d = (int)decimal;
+        if (d == 0 && decimal < 0)
+            d = -0.0;
         double m = Math.abs((decimal % 1) * 60);
         double s = (m % 1) * 60;
         return new double[] { d, (int)m, s};

@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata;
@@ -28,6 +27,7 @@ import org.junit.Test;
 
 import java.util.Calendar;
 import java.util.GregorianCalendar;
+import java.util.Locale;
 import java.util.TimeZone;
 
 import static org.junit.Assert.*;
@@ -195,6 +195,39 @@ public class DirectoryTest
             assertEquals(gc.getTime(), _directory.getDate(13, null));
 
         } finally {
+            TimeZone.setDefault(defaultTimeZone);
+        }
+    }
+
+    @Test
+    public void testGetDateIgnoresDefaultLocale() throws Exception
+    {
+        TimeZone defaultTimeZone = TimeZone.getDefault();
+        Locale defaultFormatLocale = Locale.getDefault(Locale.Category.FORMAT);
+
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT"));
+
+            GregorianCalendar gc = new GregorianCalendar();
+            gc.setTimeInMillis(0);
+            gc.set(2002, GregorianCalendar.JANUARY, 30, 23, 59, 59);
+
+            _directory.setString(1, "2002:01:30 23:59:59");
+
+            // Thai and Japanese locales default to a non-Gregorian calendar, which reads 2002 as an era year
+            Locale[] locales = {
+                Locale.US,
+                new Locale("th", "TH"),
+                Locale.forLanguageTag("ja-JP-u-ca-japanese"),
+                Locale.forLanguageTag("hi-IN-u-nu-deva") };
+
+            for (Locale locale : locales) {
+                Locale.setDefault(Locale.Category.FORMAT, locale);
+                assertEquals(locale.toString(), gc.getTime(), _directory.getDate(1, null));
+            }
+
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, defaultFormatLocale);
             TimeZone.setDefault(defaultTimeZone);
         }
     }

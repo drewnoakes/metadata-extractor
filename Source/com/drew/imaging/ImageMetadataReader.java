@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging;
@@ -26,6 +25,7 @@ import com.drew.imaging.cr3.Cr3MetadataReader;
 import com.drew.imaging.eps.EpsMetadataReader;
 import com.drew.imaging.gif.GifMetadataReader;
 import com.drew.imaging.heif.HeifMetadataReader;
+import com.drew.imaging.isobmff.IsoInput;
 import com.drew.imaging.ico.IcoMetadataReader;
 import com.drew.imaging.jpeg.JpegMetadataReader;
 import com.drew.imaging.ebml.EbmlMetadataReader;
@@ -37,6 +37,7 @@ import com.drew.imaging.png.PngMetadataReader;
 import com.drew.imaging.psd.PsdMetadataReader;
 import com.drew.imaging.raf.RafMetadataReader;
 import com.drew.imaging.tiff.TiffMetadataReader;
+import com.drew.imaging.tiff.TiffReader;
 import com.drew.imaging.wav.WavMetadataReader;
 import com.drew.imaging.webp.WebpMetadataReader;
 import com.drew.lang.RandomAccessStreamReader;
@@ -47,6 +48,7 @@ import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.Tag;
 import com.drew.metadata.exif.ExifIFD0Directory;
+import com.drew.metadata.exif.ExifTiffHandler;
 import com.drew.metadata.file.FileSystemMetadataReader;
 import com.drew.metadata.file.FileTypeDirectory;
 import com.drew.metadata.xmp.XmpDirectory;
@@ -175,7 +177,14 @@ public class ImageMetadataReader
             case ThreeFR:
             case Pef:
             case Srw:
-                return TiffMetadataReader.readMetadata(new RandomAccessStreamReader(inputStream, RandomAccessStreamReader.DEFAULT_CHUNK_LENGTH, streamLength));
+                RandomAccessStreamReader reader = new RandomAccessStreamReader(inputStream, RandomAccessStreamReader.DEFAULT_CHUNK_LENGTH, streamLength);
+                if (fileType == FileType.Tiff)
+                    return TiffMetadataReader.readMetadata(reader);
+
+                // Preserve Exif thumbnail handling for TIFF-based RAW formats.
+                Metadata metadata = new Metadata();
+                new TiffReader().processTiff(reader, new ExifTiffHandler(metadata, null, 0), 0);
+                return metadata;
             case Psd:
                 return PsdMetadataReader.readMetadata(inputStream);
             case Png:
@@ -233,12 +242,38 @@ public class ImageMetadataReader
         InputStream inputStream = new FileInputStream(file);
         Metadata metadata;
         try {
-            metadata = readMetadata(inputStream, file.length(), file.getName());
+            BufferedInputStream bufferedInputStream = new BufferedInputStream(inputStream);
+            FileType fileType = FileTypeDetector.detectFileType(bufferedInputStream, file.getName());
+            metadata = readMetadata(file, fileType);
+            if (metadata == null)
+                metadata = readMetadata(bufferedInputStream, file.length(), fileType);
+            metadata.addDirectory(new FileTypeDirectory(fileType));
         } finally {
             inputStream.close();
         }
         new FileSystemMetadataReader().read(file, metadata);
         return metadata;
+    }
+
+    /**
+     * Reads {@code file} by position, for the formats whose data can lie before the boxes that
+     * locate it, such as HEIF items in an {@code mdat} before {@code meta}; {@code null} for the
+     * formats that read a stream.
+     */
+    @Nullable
+    private static Metadata readMetadata(@NotNull final File file, @NotNull final FileType fileType) throws IOException
+    {
+        switch (fileType) {
+            case Heif:
+            case Avif:
+                return HeifMetadataReader.readMetadata(IsoInput.of(file));
+            case Mp4:
+                return Mp4MetadataReader.readMetadata(IsoInput.of(file));
+            case Crx:
+                return Cr3MetadataReader.readMetadata(IsoInput.of(file));
+            default:
+                return null;
+        }
     }
 
     private ImageMetadataReader() throws Exception

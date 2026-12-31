@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging;
@@ -31,12 +30,13 @@ import java.io.InputStream;
 public interface TypeChecker
 {
     /**
-     * Gets the number of prefix bytes required by {@link #checkType(byte[])}.
+     * Gets the number of prefix bytes requested by {@link #checkType(byte[])}.
      */
     int getByteCount();
 
     /**
      * Returns the file type identified within 'bytes', otherwise 'Unknown'.
+     * The prefix may be shorter than {@link #getByteCount()} if the input ends early.
      */
     FileType checkType(byte[] bytes);
 
@@ -44,7 +44,8 @@ public interface TypeChecker
      * Identifies a file type, optionally examining bytes beyond the prefix.
      * The stream is positioned at the beginning of the input and supports
      * mark/reset. Implementations that read it must restore its position.
-     * The default implementation uses only the supplied prefix.
+     * The default implementation uses only the supplied prefix, which may be
+     * shorter than {@link #getByteCount()} if the input ends early.
      */
     @NotNull
     default FileType checkType(@NotNull byte[] bytes, @NotNull InputStream inputStream) throws IOException

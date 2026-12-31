@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.mp4.media;
@@ -44,6 +43,9 @@ public class Mp4VideoDirectory extends Mp4MediaDirectory
     public static final int TAG_COLOR_TABLE                             = 213;
     public static final int TAG_FRAME_RATE                              = 214;
     public static final int TAG_COMPRESSION_TYPE_RAW                    = 215;
+    /** Bits per second from the sample entry's {@code btrt} box. */
+    public static final int TAG_MAX_BITRATE                             = 216;
+    public static final int TAG_AVERAGE_BITRATE                         = 217;
 
     public Mp4VideoDirectory()
     {
@@ -72,6 +74,8 @@ public class Mp4VideoDirectory extends Mp4MediaDirectory
         _tagNameMap.put(TAG_OPCOLOR, "Opcolor");
         _tagNameMap.put(TAG_COLOR_TABLE, "Color Table");
         _tagNameMap.put(TAG_FRAME_RATE, "Frame Rate");
+        _tagNameMap.put(TAG_MAX_BITRATE, "Max Bitrate");
+        _tagNameMap.put(TAG_AVERAGE_BITRATE, "Average Bitrate");
     }
 
     @Override

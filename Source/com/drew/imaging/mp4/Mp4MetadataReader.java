@@ -15,38 +15,72 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging.mp4;
 
+import com.drew.imaging.isobmff.IsoBoxContext;
+import com.drew.imaging.isobmff.IsoBoxIterator;
+import com.drew.imaging.isobmff.IsoBoxReader;
+import com.drew.imaging.isobmff.IsoBoxReaders;
+import com.drew.imaging.isobmff.IsoInput;
 import com.drew.lang.SequentialReader;
 import com.drew.lang.StreamReader;
 import com.drew.lang.annotations.NotNull;
+import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.file.FileSystemMetadataReader;
-import com.drew.metadata.mp4.Mp4BoxHandler;
+import com.drew.metadata.mp4.Mp4Directory;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.List;
 
 /**
- * @author Payton Garland
+ * Obtains metadata from MP4 files, with box readers registered by path; see
+ * {@link IsoBoxReaders} for how they are walked.
  */
 public class Mp4MetadataReader
 {
+    /**
+     * The readers {@link #readMetadata(InputStream)} uses. Pass them, with readers of your own,
+     * to {@link #readMetadata(InputStream, Iterable)} to read further boxes.
+     */
+    public static final List<IsoBoxReader> ALL_READERS = Mp4Readers.ALL_READERS;
+
+    /** The reader in {@link #ALL_READERS} for {@code udta} boxes, for callers that read them their own way. */
+    public static final IsoBoxReader USER_DATA_READER = Mp4Readers.USER_DATA_READER;
+
+    private static final IsoBoxReaders DEFAULT_READERS = compile(ALL_READERS);
+
+    /** Prepares a walk over the MP4 structure that calls {@code readers}; build it once and reuse it. */
+    @NotNull
+    public static IsoBoxReaders compile(@NotNull Iterable<? extends IsoBoxReader> readers)
+    {
+        return new IsoBoxReaders(Mp4Readers.LAYOUT, readers);
+    }
+
+    /** Reads {@code input}; a file or a random access reader is also read by position for sample data a reader asks for. */
+    @NotNull
+    public static Metadata readMetadata(@NotNull IsoInput input) throws IOException
+    {
+        Metadata metadata = new Metadata();
+        extract(input, metadata);
+        return metadata;
+    }
+
+    /** Reads {@code input} into {@code metadata}; see {@link #readMetadata(IsoInput)}. */
+    public static void extract(@NotNull IsoInput input, @NotNull Metadata metadata) throws IOException
+    {
+        DEFAULT_READERS.read(input, newRoot(metadata, null));
+    }
+
+    /** Reads a file (see {@link #readMetadata(IsoInput)}) and the file system's metadata. */
     @NotNull
     public static Metadata readMetadata(@NotNull final File file) throws IOException
     {
-        InputStream inputStream = new FileInputStream(file);
-        Metadata metadata;
-        try {
-            metadata = readMetadata(inputStream);
-        } finally {
-            inputStream.close();
-        }
+        Metadata metadata = readMetadata(IsoInput.of(file));
         new FileSystemMetadataReader().read(file, metadata);
         return metadata;
     }
@@ -57,11 +91,50 @@ public class Mp4MetadataReader
         return readMetadata(new StreamReader(inputStream));
     }
 
+    /** Reads a caller-supplied reader positioned at the start of the file, with the same buffering as a stream. */
     @NotNull
     public static Metadata readMetadata(@NotNull SequentialReader reader)
     {
         Metadata metadata = new Metadata();
-        Mp4Reader.extract(reader, new Mp4BoxHandler(metadata));
+        DEFAULT_READERS.read(new IsoBoxIterator(reader, -1), newRoot(metadata, null));
         return metadata;
+    }
+
+    @NotNull
+    public static Metadata readMetadata(@NotNull InputStream inputStream, @NotNull Iterable<? extends IsoBoxReader> readers)
+    {
+        Metadata metadata = new Metadata();
+        compile(readers).read(inputStream, newRoot(metadata, null));
+        return metadata;
+    }
+
+    /**
+     * The file context for reading into {@code metadata}: it adds an {@link Mp4Directory} and
+     * stores it under its class. Problems go to {@code errors}, or to the {@link Mp4Directory}
+     * when it is {@code null}. Store state for your own readers in it before calling
+     * {@link IsoBoxReaders#read(InputStream, IsoBoxContext)}.
+     */
+    @NotNull
+    public static IsoBoxContext newRoot(@NotNull Metadata metadata, @Nullable IsoBoxContext.ErrorHandler errors)
+    {
+        Mp4Directory directory = new Mp4Directory();
+        IsoBoxContext root = errors == null ? IsoBoxContext.root(metadata, directory) : IsoBoxContext.root(metadata, errors);
+        prepare(root, directory);
+        return root;
+    }
+
+    /**
+     * Prepares a file context made for another format to also run these readers, for files
+     * that combine formats: it adds an {@link Mp4Directory}.
+     */
+    public static void prepare(@NotNull IsoBoxContext root)
+    {
+        prepare(root, new Mp4Directory());
+    }
+
+    private static void prepare(@NotNull IsoBoxContext root, @NotNull Mp4Directory directory)
+    {
+        root.metadata().addDirectory(directory);
+        root.put(Mp4Directory.class, directory);
     }
 }

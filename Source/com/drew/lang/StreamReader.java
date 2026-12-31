@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 
@@ -37,8 +36,6 @@ public class StreamReader extends SequentialReader
     private final InputStream _stream;
 
     private long _pos;
-
-    private long _markedPos;
 
     @Override
     public long getPosition()
@@ -78,6 +75,20 @@ public class StreamReader extends SequentialReader
             throw new EOFException("End of data reached.");
         }
 
+    }
+
+    @Override
+    public int getBytesUpTo(@NotNull byte[] buffer, int offset, int count) throws IOException
+    {
+        int totalBytesRead = 0;
+        while (totalBytesRead != count) {
+            final int bytesRead = _stream.read(buffer, offset + totalBytesRead, count - totalBytesRead);
+            if (bytesRead == -1)
+                break;
+            totalBytesRead += bytesRead;
+        }
+        _pos += totalBytesRead;
+        return totalBytesRead;
     }
 
     @Override
@@ -123,26 +134,6 @@ public class StreamReader extends SequentialReader
         } catch (IOException e) {
             return 0;
         }
-    }
-
-    @Override
-    public boolean markSupported()
-    {
-        return _stream.markSupported();
-    }
-
-    @Override
-    public void mark(int readLimit)
-    {
-        _stream.mark(readLimit);
-        _markedPos = _pos;
-    }
-
-    @Override
-    public void reset() throws IOException
-    {
-        _stream.reset();
-        _pos = _markedPos;
     }
 
     private long skipInternal(long n) throws IOException

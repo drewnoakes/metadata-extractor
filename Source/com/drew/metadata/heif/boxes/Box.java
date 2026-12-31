@@ -15,12 +15,14 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.heif.boxes;
 
+import com.drew.imaging.isobmff.IsoBox;
+import com.drew.imaging.isobmff.IsoBoxIterator;
 import com.drew.lang.SequentialReader;
+import com.drew.lang.annotations.NotNull;
 
 import java.io.IOException;
 
@@ -49,6 +51,19 @@ public class Box
             usertype = reader.getString(16);
             headerSize += 16;
         }
+    }
+
+    /**
+     * The header of a box read by {@link IsoBoxIterator}, for the box classes of this package.
+     * Pass it with {@link IsoBoxIterator#payload()}, whose positions start at 0 like those of a
+     * reader over the payload bytes, as classes such as {@link HandlerBox} expect.
+     */
+    public Box(@NotNull IsoBox box)
+    {
+        this.size = box.size;
+        this.type = box.type;
+        this.usertype = box.usertype == null ? null : new String(box.usertype);
+        this.headerSize = (int) (box.payloadOffset - box.offset);
     }
 
     public Box(Box box)

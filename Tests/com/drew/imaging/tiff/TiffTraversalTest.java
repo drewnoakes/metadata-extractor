@@ -15,11 +15,11 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging.tiff;
 
+import com.drew.imaging.FileType;
 import com.drew.imaging.ImageMetadataReader;
 import com.drew.lang.ByteArrayReader;
 import com.drew.metadata.Directory;
@@ -28,6 +28,7 @@ import com.drew.metadata.exif.ExifDirectoryBase;
 import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.exif.ExifImageDirectory;
 import com.drew.metadata.exif.ExifSubIFDDirectory;
+import com.drew.metadata.exif.ExifThumbnailDirectory;
 import com.drew.metadata.exif.ExifTiffHandler;
 import com.drew.metadata.file.FileTypeDirectory;
 import org.junit.Test;
@@ -82,6 +83,200 @@ public class TiffTraversalTest
                 assertEquals(width++, directory.getInt(ExifDirectoryBase.TAG_IMAGE_WIDTH));
         }
         assertEquals(count + 1, width);
+    }
+
+    @Test
+    public void testPagesWithoutPageNumbers() throws Exception
+    {
+        // The three pages in #648 have different sizes, JPEG-compressed strips and no PageNumber.
+        ByteBuffer data = createTiff(8 + 3 * 54);
+        int[][] sizes = { { 432, 585 }, { 432, 1170 }, { 864, 585 } };
+        for (int i = 0; i < sizes.length; i++) {
+            data.putShort((short)4);
+            putTag(data, ExifDirectoryBase.TAG_IMAGE_WIDTH, sizes[i][0]);
+            putTag(data, ExifDirectoryBase.TAG_IMAGE_HEIGHT, sizes[i][1]);
+            data.putShort((short)ExifDirectoryBase.TAG_COMPRESSION).putShort((short)3).putInt(1);
+            data.putShort((short)7).putShort((short)0);
+            putTag(data, ExifDirectoryBase.TAG_STRIP_OFFSETS, i + 1);
+            data.putInt(i == sizes.length - 1 ? 0 : data.position() + 4);
+        }
+
+        Metadata metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(data.array()));
+        assertFalse(metadata.hasErrors());
+        assertEquals(2, metadata.getDirectoriesOfType(ExifImageDirectory.class).size());
+        assertFalse(metadata.containsDirectoryOfType(ExifThumbnailDirectory.class));
+        Directory parent = null;
+        int i = 0;
+        for (Directory directory : metadata.getDirectories()) {
+            if (directory instanceof FileTypeDirectory)
+                continue;
+            assertEquals(i == 0 ? ExifIFD0Directory.class : ExifImageDirectory.class, directory.getClass());
+            assertSame(parent, directory.getParent());
+            assertEquals(sizes[i][0], directory.getInt(ExifDirectoryBase.TAG_IMAGE_WIDTH));
+            assertEquals(sizes[i][1], directory.getInt(ExifDirectoryBase.TAG_IMAGE_HEIGHT));
+            assertEquals(i + 1, directory.getInt(ExifDirectoryBase.TAG_STRIP_OFFSETS));
+            i++;
+            parent = directory;
+        }
+        assertEquals(3, i);
+    }
+
+    @Test
+    public void testFollowerSubfileType() throws Exception
+    {
+        for (int type : new int[] { 0, 1, 2, 3, 4 }) {
+            Metadata metadata = TiffMetadataReader.readMetadata(new ByteArrayReader(createImagePair(type).array()));
+            assertFalse(metadata.hasErrors());
+            assertEquals(2, metadata.getDirectoryCount());
+            Class<? extends Directory> expected = type == 0 || type == 2 ? ExifImageDirectory.class : ExifThumbnailDirectory.class;
+            Directory follower = metadata.getFirstDirectoryOfType(expected);
+            assertNotNull("NewSubfileType " + type, follower);
+            assertSame(metadata.getFirstDirectoryOfType(ExifIFD0Directory.class), follower.getParent());
+            assertEquals(type, follower.getInt(ExifDirectoryBase.TAG_NEW_SUBFILE_TYPE));
+        }
+    }
+
+    @Test
+    public void testPageFlagWithCameraMetadata() throws Exception
+    {
+        int exifOffset = 8 + 66 + 2 * 42;
+        ByteBuffer data = createTiff(exifOffset + 18 + 8);
+        for (int i = 0; i < 3; i++) {
+            data.putShort((short)(i == 0 ? 5 : 3));
+            putTag(data, ExifDirectoryBase.TAG_NEW_SUBFILE_TYPE, 2);
+            putTag(data, ExifDirectoryBase.TAG_IMAGE_WIDTH, 32 + 16 * i);
+            putTag(data, ExifDirectoryBase.TAG_IMAGE_HEIGHT, 16 + 8 * i);
+            if (i == 0) {
+                data.putShort((short)ExifDirectoryBase.TAG_MAKE).putShort((short)2).putInt(4);
+                data.put(new byte[] { 'L', 'a', 'b', 0 });
+                putTag(data, ExifIFD0Directory.TAG_EXIF_SUB_IFD_OFFSET, exifOffset);
+            }
+            data.putInt(i == 2 ? 0 : data.position() + 4);
+        }
+        data.putShort((short)1);
+        data.putShort((short)ExifDirectoryBase.TAG_EXPOSURE_TIME).putShort((short)5).putInt(1).putInt(exifOffset + 18);
+        data.putInt(0).putInt(1).putInt(125);
+
+        Metadata metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(data.array()));
+        assertFalse(metadata.hasErrors());
+        assertEquals(2, metadata.getDirectoriesOfType(ExifImageDirectory.class).size());
+        assertEquals(48, metadata.getFirstDirectoryOfType(ExifImageDirectory.class).getInt(ExifDirectoryBase.TAG_IMAGE_WIDTH));
+    }
+
+    @Test
+    public void testJpegInterchangePage() throws Exception
+    {
+        // The JDK TIFF writer can store a numbered page as a single JPEG stream.
+        for (int type : new int[] { 2, 3, 6 }) {
+            ByteBuffer data = createTiff(8 + 2 * 66);
+            for (int page = 0; page < 2; page++) {
+                data.putShort((short)5);
+                putTag(data, ExifDirectoryBase.TAG_NEW_SUBFILE_TYPE, page == 0 ? 2 : type);
+                data.putShort((short)ExifDirectoryBase.TAG_COMPRESSION).putShort((short)3).putInt(1).putInt(6);
+                data.putShort((short)ExifDirectoryBase.TAG_PAGE_NUMBER).putShort((short)3).putInt(2);
+                data.putShort((short)page).putShort((short)2);
+                putTag(data, ExifThumbnailDirectory.TAG_THUMBNAIL_OFFSET, 140 + page * 16);
+                putTag(data, ExifThumbnailDirectory.TAG_THUMBNAIL_LENGTH, 16);
+                data.putInt(page == 0 ? data.position() + 4 : 0);
+            }
+
+            Metadata metadata = TiffMetadataReader.readMetadata(new ByteArrayReader(data.array()));
+            assertFalse(metadata.hasErrors());
+            Class<? extends Directory> expected = type == 2 ? ExifImageDirectory.class : ExifThumbnailDirectory.class;
+            Directory follower = metadata.getFirstDirectoryOfType(expected);
+            assertNotNull("NewSubfileType " + type, follower);
+            assertArrayEquals(new int[] { 1, 2 }, follower.getIntArray(ExifDirectoryBase.TAG_PAGE_NUMBER));
+            assertEquals(156, follower.getInt(ExifThumbnailDirectory.TAG_THUMBNAIL_OFFSET));
+        }
+    }
+
+    @Test
+    public void testEmbeddedExifAndRawKeepThumbnail() throws Exception
+    {
+        ByteBuffer data = createImagePair(0);
+        Metadata exif = readTiff(data);
+        Metadata raw = ImageMetadataReader.readMetadata(new ByteArrayInputStream(data.array()), data.capacity(), FileType.Nef);
+        for (Metadata metadata : Arrays.asList(exif, raw)) {
+            assertFalse(metadata.hasErrors());
+            assertFalse(metadata.containsDirectoryOfType(ExifImageDirectory.class));
+            ExifThumbnailDirectory thumbnail = metadata.getFirstDirectoryOfType(ExifThumbnailDirectory.class);
+            assertNotNull(thumbnail);
+            assertSame(metadata.getFirstDirectoryOfType(ExifIFD0Directory.class), thumbnail.getParent());
+            assertEquals(100, thumbnail.getInt(ExifDirectoryBase.TAG_IMAGE_WIDTH));
+        }
+    }
+
+    @Test
+    public void testSeparateFollowerIfdsAreBounded() throws Exception
+    {
+        // Empty IFDs are six bytes each. Beyond the limit, followers merge as before.
+        int count = TiffMetadataReader.MAX_SEPARATE_FOLLOWER_IFDS + 100;
+        ByteBuffer data = createTiff(8 + 18 + count * 6);
+        data.putShort((short)1);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_WIDTH, 1);
+        for (int i = 0; i < count; i++)
+            data.putInt(data.position() + 4).putShort((short)0);
+        data.putInt(0);
+
+        Metadata metadata = TiffMetadataReader.readMetadata(new ByteArrayReader(data.array()));
+        assertEquals(TiffMetadataReader.MAX_SEPARATE_FOLLOWER_IFDS + 2, metadata.getDirectoryCount());
+        assertTrue(metadata.hasErrors());
+    }
+
+    @Test
+    public void testCameraExifAfterImageSubIfd() throws Exception
+    {
+        // SubIFDs (0x014A) precede the Exif pointer (0x8769), so both become ExifSubIFDDirectory
+        // children of IFD0 and the image SubIFD is visited first.
+        ByteBuffer data = createTiff(160);
+        data.putShort((short)3);
+        data.putShort((short)ExifDirectoryBase.TAG_MAKE).putShort((short)2).putInt(4);
+        data.put(new byte[] { 'C', 'a', 'm', 0 });
+        putTag(data, ExifDirectoryBase.TAG_SUB_IFD_OFFSET, 50);
+        putTag(data, ExifIFD0Directory.TAG_EXIF_SUB_IFD_OFFSET, 92);
+        data.putInt(118);
+
+        data.putShort((short)3);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_WIDTH, 4000);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_HEIGHT, 3000);
+        putTag(data, ExifDirectoryBase.TAG_STRIP_OFFSETS, 1);
+        data.putInt(0);
+
+        data.putShort((short)1);
+        data.putShort((short)ExifDirectoryBase.TAG_EXPOSURE_TIME).putShort((short)5).putInt(1).putInt(110);
+        data.putInt(0).putInt(1).putInt(125);
+
+        data.putShort((short)3);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_WIDTH, 160);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_HEIGHT, 120);
+        putTag(data, ExifDirectoryBase.TAG_STRIP_OFFSETS, 2);
+        data.putInt(0);
+
+        Metadata metadata = TiffMetadataReader.readMetadata(new ByteArrayReader(data.array()));
+        assertFalse(metadata.hasErrors());
+        assertEquals(2, metadata.getDirectoriesOfType(ExifSubIFDDirectory.class).size());
+        assertFalse(metadata.containsDirectoryOfType(ExifImageDirectory.class));
+        ExifThumbnailDirectory thumbnail = metadata.getFirstDirectoryOfType(ExifThumbnailDirectory.class);
+        assertNotNull(thumbnail);
+        assertSame(metadata.getFirstDirectoryOfType(ExifIFD0Directory.class), thumbnail.getParent());
+        assertEquals(160, thumbnail.getInt(ExifDirectoryBase.TAG_IMAGE_WIDTH));
+    }
+
+    private static ByteBuffer createImagePair(int subfileType)
+    {
+        ByteBuffer data = createTiff(8 + 42 + 54);
+        data.putShort((short)3);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_WIDTH, 200);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_HEIGHT, 300);
+        putTag(data, ExifDirectoryBase.TAG_STRIP_OFFSETS, 1);
+        data.putInt(data.position() + 4);
+        data.putShort((short)4);
+        putTag(data, ExifDirectoryBase.TAG_NEW_SUBFILE_TYPE, subfileType);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_WIDTH, 100);
+        putTag(data, ExifDirectoryBase.TAG_IMAGE_HEIGHT, 150);
+        putTag(data, ExifDirectoryBase.TAG_STRIP_OFFSETS, 2);
+        data.putInt(0);
+        return data;
     }
 
     @Test

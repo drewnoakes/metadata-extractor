@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 
@@ -67,6 +66,23 @@ public abstract class SequentialReader
     public abstract void getBytes(@NotNull byte[] buffer, int offset, int count) throws IOException;
 
     /**
+     * Reads up to {@code count} bytes into {@code buffer}, fewer only where the input ends.
+     *
+     * @return the number of bytes read
+     */
+    public int getBytesUpTo(@NotNull byte[] buffer, int offset, int count) throws IOException
+    {
+        for (int i = 0; i < count; i++) {
+            try {
+                buffer[offset + i] = getByte();
+            } catch (EOFException e) {
+                return i;
+            }
+        }
+        return count;
+    }
+
+    /**
      * Skips forward in the sequence. If the sequence ends, an {@link EOFException} is thrown.
      *
      * @param n the number of byte to skip. Must be zero or greater.
@@ -101,30 +117,6 @@ public abstract class SequentialReader
      *         {@code 0} when it reaches the end of the input stream.
      */
     public abstract int available();
-
-    /**
-     * Whether this reader can be repositioned to a previously {@link #mark(int) marked} spot via {@link #reset()}.
-     */
-    public boolean markSupported()
-    {
-        return false;
-    }
-
-    /**
-     * Records the current position so a later {@link #reset()} returns here, valid until {@code readLimit}
-     * more bytes are read. No-op by default.
-     */
-    public void mark(int readLimit)
-    {
-    }
-
-    /**
-     * Repositions this reader to the spot recorded by the last {@link #mark(int)}. Throws by default.
-     */
-    public void reset() throws IOException
-    {
-        throw new IOException("mark/reset not supported by this reader");
-    }
 
     /**
      * Sets the endianness of this reader.

@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging;
@@ -30,6 +29,7 @@ import com.drew.lang.annotations.Nullable;
 
 import java.io.InputStream;
 import java.io.IOException;
+import java.util.Arrays;
 
 /**
  * Examines a file's first bytes and estimates the file's type.
@@ -130,7 +130,7 @@ public class FileTypeDetector
      * return the stream to the position at which it was provided
      * to this method once completed.
      * <p>
-     * Requires the stream to contain at least eight bytes.
+     * Returns {@link FileType#Unknown} if no signature matches the available bytes.
      *
      * @throws IOException if the stream does not support mark/reset.
      */
@@ -148,7 +148,7 @@ public class FileTypeDetector
      * return the stream to the position at which it was provided
      * to this method once completed.
      * <p>
-     * Requires the stream to contain at least eight bytes.
+     * Returns {@link FileType#Unknown} if no signature matches the available bytes.
      *
      * @param filePath The file path or file name of the file, if available. Only the extension is used.
      * @throws IOException if the stream does not support mark/reset.
@@ -182,6 +182,9 @@ public class FileTypeDetector
             // Found
             return filePath == null ? fileType : tryDisambiguate(fileType, filePath);
         }
+
+        if (offset < bytes.length)
+            bytes = Arrays.copyOf(bytes, offset);
 
         for (TypeChecker checker : _typeCheckers) {
             fileType = checker.checkType(bytes, inputStream);

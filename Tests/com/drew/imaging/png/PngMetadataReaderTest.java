@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging.png;
@@ -128,6 +127,38 @@ public class PngMetadataReaderTest
             assertEquals("Comment", pairs.get(0).getKey().toString());
             assertEquals("Created with GIMP", pairs.get(0).getValue().toString());
         } finally {
+            TimeZone.setDefault(defaultTimeZone);
+        }
+    }
+
+    @Test
+    public void testTimeChunkIgnoresDefaultLocale() throws Exception
+    {
+        TimeZone defaultTimeZone = TimeZone.getDefault();
+        Locale defaultFormatLocale = Locale.getDefault(Locale.Category.FORMAT);
+
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT"));
+            // Hindi defaults to Devanagari digits, which would be written into the tIME value
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("hi-IN-u-nu-deva"));
+
+            Metadata metadata = processFile("Tests/Data/gimp-8x12-greyscale-alpha-time-background.png");
+
+            PngDirectory timeDirectory = null;
+            for (PngDirectory directory : metadata.getDirectoriesOfType(PngDirectory.class)) {
+                if (PngChunkType.tIME.equals(directory.getPngChunkType()))
+                    timeDirectory = directory;
+            }
+
+            assertNotNull(timeDirectory);
+            assertEquals("2013:01:01 04:08:30", timeDirectory.getString(PngDirectory.TAG_LAST_MODIFICATION_TIME));
+
+            java.util.Date modTime = timeDirectory.getDate(PngDirectory.TAG_LAST_MODIFICATION_TIME);
+            assertNotNull(modTime);
+            assertEquals(1357013310000L, modTime.getTime());
+
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, defaultFormatLocale);
             TimeZone.setDefault(defaultTimeZone);
         }
     }

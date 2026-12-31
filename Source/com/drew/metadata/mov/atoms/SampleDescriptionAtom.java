@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.mov.atoms;
@@ -33,6 +32,9 @@ import java.util.ArrayList;
  */
 public abstract class SampleDescriptionAtom<T extends SampleDescription> extends FullAtom
 {
+    /** Bounds the initial capacity, as the declared entry count is not validated against the payload. */
+    private static final int MAX_INITIAL_CAPACITY = 4096;
+
     protected long numberOfEntries;
     protected ArrayList<T> sampleDescriptions;
 
@@ -43,7 +45,7 @@ public abstract class SampleDescriptionAtom<T extends SampleDescription> extends
         numberOfEntries = reader.getUInt32();
 
         if (numberOfEntries <= Integer.MAX_VALUE) {
-            sampleDescriptions = new ArrayList<T>((int)numberOfEntries);
+            sampleDescriptions = new ArrayList<T>((int)Math.min(numberOfEntries, MAX_INITIAL_CAPACITY));
             for (long i = 0; i < numberOfEntries; i++) {
                 sampleDescriptions.add(getSampleDescription(reader));
             }

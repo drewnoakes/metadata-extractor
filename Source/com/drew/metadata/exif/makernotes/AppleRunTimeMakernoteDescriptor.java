@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.exif.makernotes;
@@ -91,6 +90,9 @@ public class AppleRunTimeMakernoteDescriptor extends TagDescriptor<AppleRunTimeM
         try {
             long value = _directory.getLong(AppleRunTimeMakernoteDirectory.CMTimeValue);
             long scale = _directory.getLong(AppleRunTimeMakernoteDirectory.CMTimeScale);
+
+            if (scale == 0)
+                return null;
 
             return String.format("%d seconds", (value / scale));
         } catch (MetadataException ignored) {

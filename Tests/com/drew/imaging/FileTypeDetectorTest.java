@@ -15,11 +15,13 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging;
 
+import com.drew.imaging.mp3.MpegAudioTypeChecker;
+import com.drew.imaging.quicktime.QuickTimeTypeChecker;
+import com.drew.imaging.riff.RiffTypeChecker;
 import org.junit.Test;
 
 import java.io.BufferedInputStream;
@@ -73,6 +75,7 @@ public class FileTypeDetectorTest
         // Classic QuickTime .mov recordings (e.g. Apple Live Photo videos) omit the
         // 'ftyp' box and begin with a top-level atom instead. These must not be
         // reported as Unknown, otherwise ImageMetadataReader refuses to parse them.
+        assertEquals(FileType.QuickTime, detect(box(0x08, "wide", "")));
         assertEquals(FileType.QuickTime, detect(box(0x08, "wide", "\0\0\0\0mdat")));
         assertEquals(FileType.QuickTime, detect(box(0x08, "mdat", "\0\0\0\0moov")));
         assertEquals(FileType.QuickTime, detect(box(0x6c, "moov", "\0\0\0\0mvhd")));
@@ -85,5 +88,42 @@ public class FileTypeDetectorTest
     public void testUnknownWhenNoRecognisedHeader() throws Exception
     {
         assertEquals(FileType.Unknown, detect(box(0x08, "junk", "\0\0\0\0junk")));
+    }
+
+    @Test
+    public void testTruncatedHeaders() throws IOException
+    {
+        assertEquals(FileType.Unknown, detect(new byte[0]));
+        assertEquals(FileType.Unknown, detect(new byte[]{(byte)0xFF}));
+        assertTruncatedHeader(new QuickTimeTypeChecker(), box(0x14, "ftyp", "qt "));
+        assertTruncatedHeader(new RiffTypeChecker(), new byte[]{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V'});
+        assertTruncatedHeader(new MpegAudioTypeChecker(), new byte[]{(byte)0xFF, (byte)0xFB});
+    }
+
+    private static void assertTruncatedHeader(TypeChecker checker, byte[] bytes) throws IOException
+    {
+        assertEquals(FileType.Unknown, detect(bytes));
+        assertEquals(FileType.Unknown, checker.checkType(bytes));
+    }
+
+    @Test
+    public void testDetectCompleteShortSignatures() throws IOException
+    {
+        assertEquals(FileType.Jpeg, detect(new byte[]{(byte)0xFF, (byte)0xD8}));
+        assertEquals(FileType.QuickTime, detect(box(0x14, "ftyp", "qt  ")));
+        assertEquals(FileType.Wav, detect(new byte[]{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E'}));
+        assertEquals(FileType.Mp3, detect(new byte[]{(byte)0xFF, (byte)0xFB, (byte)0x90}));
+    }
+
+    @Test(expected = IOException.class)
+    public void testDetectWithNonMarkableStream() throws IOException
+    {
+        FileTypeDetector.detectFileType(new ByteArrayInputStream(new byte[]{(byte)0xFF, (byte)0xD8}) {
+            @Override
+            public boolean markSupported()
+            {
+                return false;
+            }
+        });
     }
 }

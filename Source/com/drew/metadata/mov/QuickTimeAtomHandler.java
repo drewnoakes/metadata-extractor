@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.mov;
@@ -87,7 +86,7 @@ public class QuickTimeAtomHandler extends QuickTimeHandler<QuickTimeDirectory>
                 fileTypeCompatibilityAtom.addMetadata(directory);
             } else if (atom.type.equals(QuickTimeAtomTypes.ATOM_HANDLER)) {
                 HandlerReferenceAtom handlerReferenceAtom = new HandlerReferenceAtom(reader, atom);
-                return handlerFactory.getHandler(handlerReferenceAtom.getComponentType(), metadata, context);
+                return withParent(handlerFactory.getHandler(handlerReferenceAtom.getComponentType(), metadata, context));
             } else if (atom.type.equals(QuickTimeAtomTypes.ATOM_MEDIA_HEADER)) {
                 new MediaHeaderAtom(reader, atom, context);
             } else if (atom.type.equals(QuickTimeAtomTypes.ATOM_CANON_THUMBNAIL)) {

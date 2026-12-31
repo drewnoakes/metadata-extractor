@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.mov.metadata;
@@ -69,6 +68,8 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
     public static final int TAG_MODEL                   = 0x051E;
     public static final int TAG_ORIGINATING_SIGNATURE   = 0x051F;
     public static final int TAG_PIXEL_DENSITY           = 0x0520;
+    public static final int TAG_SPATIAL_FORMAT_VERSION  = 0x0521;
+    public static final int TAG_SPATIAL_AGGRESSORS_SEEN = 0x0522;
 
     public QuickTimeMetadataDirectory()
     {
@@ -116,6 +117,8 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
         _tagIntegerMap.put("com.apple.quicktime.model", TAG_MODEL);
         _tagIntegerMap.put("com.apple.photos.originating.signature", TAG_ORIGINATING_SIGNATURE);
         _tagIntegerMap.put("com.apple.quicktime.pixeldensity", TAG_PIXEL_DENSITY);
+        _tagIntegerMap.put("com.apple.quicktime.spatial.format-version", TAG_SPATIAL_FORMAT_VERSION);
+        _tagIntegerMap.put("com.apple.quicktime.spatial.aggressors-seen", TAG_SPATIAL_AGGRESSORS_SEEN);
 
         _tagIntegerMap.put("----", 0x0400);
         _tagIntegerMap.put("@PST", 0x0401);
@@ -182,23 +185,23 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
         _tagIntegerMap.put("tvsh", 0x043E);
         _tagIntegerMap.put("tvsn", 0x043F);
         _tagIntegerMap.put("yrrc", 0x0440);
-        _tagIntegerMap.put("�ART", 0x0441);
-        _tagIntegerMap.put("�alb", 0x0442);
-        _tagIntegerMap.put("�cmt", 0x0443);
-        _tagIntegerMap.put("�com", 0x0444);
-        _tagIntegerMap.put("�cpy", 0x0445);
-        _tagIntegerMap.put("�day", 0x0446);
-        _tagIntegerMap.put("�des", 0x0447);
-        _tagIntegerMap.put("�enc", 0x0448);
-        _tagIntegerMap.put("�gen", 0x0449);
-        _tagIntegerMap.put("�grp", 0x044A);
-        _tagIntegerMap.put("�lyr", 0x044B);
-        _tagIntegerMap.put("�nam", 0x044C);
-        _tagIntegerMap.put("�nrt", 0x044D);
-        _tagIntegerMap.put("�pub", 0x044E);
-        _tagIntegerMap.put("�too", 0x044F);
-        _tagIntegerMap.put("�trk", 0x0450);
-        _tagIntegerMap.put("�wrt", 0x0451);
+        _tagIntegerMap.put("©ART", 0x0441);
+        _tagIntegerMap.put("©alb", 0x0442);
+        _tagIntegerMap.put("©cmt", 0x0443);
+        _tagIntegerMap.put("©com", 0x0444);
+        _tagIntegerMap.put("©cpy", 0x0445);
+        _tagIntegerMap.put("©day", 0x0446);
+        _tagIntegerMap.put("©des", 0x0447);
+        _tagIntegerMap.put("©enc", 0x0448);
+        _tagIntegerMap.put("©gen", 0x0449);
+        _tagIntegerMap.put("©grp", 0x044A);
+        _tagIntegerMap.put("©lyr", 0x044B);
+        _tagIntegerMap.put("©nam", 0x044C);
+        _tagIntegerMap.put("©nrt", 0x044D);
+        _tagIntegerMap.put("©pub", 0x044E);
+        _tagIntegerMap.put("©too", 0x044F);
+        _tagIntegerMap.put("©trk", 0x0450);
+        _tagIntegerMap.put("©wrt", 0x0451);
 
         _tagNameMap.put(TAG_ALBUM, "Album");
         _tagNameMap.put(TAG_ARTIST, "Artist");
@@ -233,6 +236,8 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
         _tagNameMap.put(TAG_MODEL, "Model");
         _tagNameMap.put(TAG_ORIGINATING_SIGNATURE, "Originating Signature");
         _tagNameMap.put(TAG_PIXEL_DENSITY, "Pixel Density");
+        _tagNameMap.put(TAG_SPATIAL_FORMAT_VERSION, "Spatial Format Version");
+        _tagNameMap.put(TAG_SPATIAL_AGGRESSORS_SEEN, "Spatial Aggressors Seen");
 
         _tagNameMap.put(0x0400, "iTunes Info");
         _tagNameMap.put(0x0401, "Parent Short Title");

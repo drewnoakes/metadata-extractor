@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://github.com/drewnoakes/metadata-extractor/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging.riff;
@@ -34,6 +33,9 @@ public class RiffTypeChecker implements TypeChecker
     @Override
     public FileType checkType(byte[] bytes)
     {
+        if (bytes.length < getByteCount())
+            return FileType.Unknown;
+
         String firstFour = new String(bytes, 0, 4);
         if (!firstFour.equals("RIFF"))
             return FileType.Unknown;
