@@ -20,20 +20,25 @@
 package com.drew.imaging.heif;
 
 import com.drew.imaging.isobmff.IsoBoxContext;
+import com.drew.imaging.isobmff.IsoBoxIterator;
 import com.drew.imaging.isobmff.IsoBoxReader;
 import com.drew.imaging.isobmff.IsoBoxReaders;
+import com.drew.imaging.isobmff.IsoInput;
 import com.drew.imaging.isobmff.IsoItems;
 import com.drew.imaging.isobmff.IsoStandardLayout;
 import com.drew.lang.RandomAccessStreamReader;
 import com.drew.lang.SequentialReader;
+import com.drew.lang.StreamReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.exif.ExifReader;
+import com.drew.metadata.file.FileSystemMetadataReader;
 import com.drew.metadata.heif.HeifDirectory;
 import com.drew.metadata.xmp.XmpReader;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
@@ -121,14 +126,46 @@ public class HeifMetadataReader
     }
 
     /**
-     * Reads {@code inputStream}. If item data comes before {@code meta} and the stream supports
-     * {@link InputStream#mark}, the stream is read a second time for it.
+     * Reads {@code input}. Item data that comes before {@code meta} is read by position from a
+     * file or a random access reader; from a stream it is kept in memory until {@code meta} is
+     * read, up to {@link IsoBoxReaders#DEFAULT_MAX_BUFFERED_PAYLOAD}, and reported beyond that.
      */
+    @NotNull
+    public static Metadata readMetadata(@NotNull IsoInput input) throws IOException
+    {
+        Metadata metadata = new Metadata();
+        extract(input, metadata);
+        return metadata;
+    }
+
+    /** Reads {@code input} into {@code metadata}; see {@link #readMetadata(IsoInput)}. */
+    public static void extract(@NotNull IsoInput input, @NotNull Metadata metadata) throws IOException
+    {
+        DEFAULT_READERS.read(input, newRoot(metadata, null));
+    }
+
+    /** Reads a stream; see {@link #readMetadata(IsoInput)}. */
     @NotNull
     public static Metadata readMetadata(@NotNull InputStream inputStream)
     {
+        return readMetadata(new StreamReader(inputStream));
+    }
+
+    /** Reads a caller-supplied reader positioned at the start of the file, with the same buffering as a stream. */
+    @NotNull
+    public static Metadata readMetadata(@NotNull SequentialReader reader)
+    {
         Metadata metadata = new Metadata();
-        DEFAULT_READERS.read(inputStream, newRoot(metadata, null), Integer.MAX_VALUE);
+        DEFAULT_READERS.read(new IsoBoxIterator(reader, -1), newRoot(metadata, null));
+        return metadata;
+    }
+
+    /** Reads a file (see {@link #readMetadata(IsoInput)}) and the file system's metadata. */
+    @NotNull
+    public static Metadata readMetadata(@NotNull File file) throws IOException
+    {
+        Metadata metadata = readMetadata(IsoInput.of(file));
+        new FileSystemMetadataReader().read(file, metadata);
         return metadata;
     }
 

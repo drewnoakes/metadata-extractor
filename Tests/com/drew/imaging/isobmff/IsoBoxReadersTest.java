@@ -19,6 +19,7 @@
  */
 package com.drew.imaging.isobmff;
 
+import com.drew.lang.ByteArrayReader;
 import com.drew.lang.SequentialReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
@@ -28,10 +29,13 @@ import org.junit.Test;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.SequenceInputStream;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -508,7 +512,225 @@ public class IsoBoxReadersTest
 
     private static IsoBoxReaders rangeRequester(final List<String> got, final long... offsets)
     {
-        return new IsoBoxReaders(PLAIN, Collections.singletonList(IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        return rangeRequester(got, false, IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD, offsets);
+    }
+
+    /**
+     * A walk whose reader of {@code moov/stco} asks for two bytes at each of {@code offsets};
+     * if {@code locating}, it names {@code moov} as the box that locates them.
+     */
+    private static IsoBoxReaders rangeRequester(final List<String> got, final boolean locating, long maxBuffered, final long... offsets)
+    {
+        return rangeRequester(got, locating ? Collections.singletonList("moov") : Collections.<String>emptyList(), maxBuffered, offsets);
+    }
+
+    /** As {@link #rangeRequester(List, boolean, long, long...)}, naming {@code locating} as the boxes that locate the ranges. */
+    private static IsoBoxReaders rangeRequester(final List<String> got, final List<String> locating, long maxBuffered, final long... offsets)
+    {
+        return new IsoBoxReaders(PLAIN, Collections.singletonList(new IsoBoxReader()
+        {
+            @NotNull
+            @Override
+            public Iterable<String> getBoxPaths()
+            {
+                return Collections.singletonList("moov/stco");
+            }
+
+            @NotNull
+            @Override
+            public Iterable<String> getLocatingPaths()
+            {
+                return locating;
+            }
+
+            @Override
+            public void readBox(@NotNull IsoBoxContext box)
+            {
+                for (final long offset : offsets) {
+                    box.requestRange(offset, 2, new IsoBoxContext.RangeReader()
+                    {
+                        @Override
+                        public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader reader) throws IOException
+                        {
+                            String in = data.parent() == null ? "file" : data.box().type;
+                            got.add(in + "@" + offset + "=" + reader.getUInt8() + "," + reader.getUInt8());
+                        }
+                    });
+                }
+            }
+        }), maxBuffered);
+    }
+
+    @Test
+    public void testBoxesBeforeALocatingBoxAreKeptForItsRanges() throws Exception
+    {
+        List<String> got = new ArrayList<String>();
+        byte[] file = join(box("mdat", new byte[] {1, 2, 3}), box("moov", box("stco", new byte[0])));
+        List<String> errors = new ArrayList<String>();
+        IsoBoxContext root = IsoBoxContext.root(new Metadata(), collect(errors));
+        rangeRequester(got, true, 64, 9).read(new ByteArrayInputStream(file), root);
+        assertEquals(Collections.singletonList("mdat@9=2,3"), got);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testRangesInKeptBoxesAreReadInInputOrder() throws Exception
+    {
+        List<String> got = new ArrayList<String>();
+        byte[] file = join(box("mdat", new byte[] {1, 2, 3, 4, 5, 6}), box("mdat", new byte[] {7, 8, 9}), box("moov", box("stco", new byte[0])));
+        List<String> errors = new ArrayList<String>();
+        // asked for out of order, as the tables of interleaved tracks are read one track at a time
+        rangeRequester(got, true, 64, 23, 12, 9, 10).read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Arrays.asList("mdat@9=2,3", "mdat@10=3,4", "mdat@12=5,6", "mdat@23=8,9"), got);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testRangesFindTheirKeptBoxAmongMany() throws Exception
+    {
+        int count = 500;
+        byte[][] boxes = new byte[count + 1][];
+        long[] offsets = new long[count + 2];
+        for (int i = 0; i < count; i++) {
+            boxes[i] = box("mdat", new byte[] {(byte) i, (byte) (i >> 8)});
+            offsets[count - 1 - i] = 10L * i + 8;
+        }
+        boxes[count] = box("moov", box("stco", new byte[0]));
+        // one range that starts in a box and ends in the next, and one before any box
+        offsets[count] = 10L * 7 + 9;
+        offsets[count + 1] = 2;
+        List<String> got = new ArrayList<String>();
+        List<String> errors = new ArrayList<String>();
+        rangeRequester(got, true, 4096, offsets).read(new ByteArrayInputStream(join(boxes)), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(count, got.size());
+        for (int i = 0; i < count; i++)
+            assertEquals("mdat@" + (10L * i + 8) + "=" + (i & 0xFF) + "," + (i >> 8), got.get(i));
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).startsWith("2 ranges of data (4 bytes, from input offset 2) not read"));
+    }
+
+    @Test
+    public void testATruncatedBoxIsReadByPositionLikeFromAStream() throws Exception
+    {
+        // 'moov' announces more than the input holds; its 'mvhd' is complete
+        byte[] file = join(header(8 + 100, "moov"), box("mvhd", new byte[] {7}), box("udta", new byte[] {8}));
+        List<String> streamReads = new ArrayList<String>();
+        List<String> streamErrors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(recorder("r", streamReads, "moov/mvhd", "moov/udta")))
+            .read(IsoInput.of(new ByteArrayInputStream(file)), IsoBoxContext.root(new Metadata(), collect(streamErrors)));
+        assertEquals(Arrays.asList("r:moov/mvhd=7", "r:moov/udta=8"), streamReads);
+        assertEquals(1, streamErrors.size());
+
+        List<String> reads = new ArrayList<String>();
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(recorder("r", reads, "moov/mvhd", "moov/udta")))
+            .read(IsoInput.of(new ByteArrayReader(file)), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(streamReads, reads);
+        assertEquals(streamErrors, errors);
+    }
+
+    @Test
+    public void testStopEndsTheRangesReadByPosition() throws Exception
+    {
+        final List<String> got = new ArrayList<String>();
+        IsoBoxReader reader = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box)
+            {
+                for (final long offset : new long[] {12, 9, 10}) {
+                    box.requestRange(offset, 2, new IsoBoxContext.RangeReader()
+                    {
+                        @Override
+                        public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader bytes) throws IOException
+                        {
+                            got.add(offset + "=" + bytes.getUInt8());
+                            data.stop();
+                        }
+                    });
+                }
+            }
+        }, "moov/stco");
+        byte[] file = join(box("mdat", new byte[] {1, 2, 3, 4, 5, 6}), box("moov", box("stco", new byte[0])));
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(reader)).read(IsoInput.of(new ByteArrayReader(file)), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Collections.singletonList("9=2"), got);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testRangesBehindTheWalkAreReadBeforeThoseAhead() throws Exception
+    {
+        List<String> got = new ArrayList<String>();
+        byte[] file = join(box("mdat", new byte[] {1, 2, 3, 4, 5, 6}), box("moov", box("stco", new byte[0])), box("mdat", new byte[] {7, 8, 9}));
+        List<String> errors = new ArrayList<String>();
+        rangeRequester(got, false, 64, 38, 12, 9).read(IsoInput.of(new ByteArrayReader(file)), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Arrays.asList("file@9=2,3", "file@12=5,6", "mdat@38=7,8"), got);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testStopBehindTheWalkEndsTheRangesAhead() throws Exception
+    {
+        byte[] file = join(box("mdat", new byte[] {1, 2, 3, 4, 5, 6}), box("moov", box("stco", new byte[0])), box("mdat", new byte[] {7, 8, 9}));
+        List<String> got = new ArrayList<String>();
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(stoppingRequester(got, 38, 12, 9)))
+            .read(IsoInput.of(new ByteArrayReader(file)), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Collections.singletonList("9=2"), got);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testStopLeavesNoRangesReported() throws Exception
+    {
+        byte[] file = join(box("moov", box("stco", new byte[0])), box("mdat", new byte[] {1, 2, 3}), box("mdat", new byte[] {7, 8, 9}));
+        List<String> got = new ArrayList<String>();
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(stoppingRequester(got, 35, 24)))
+            .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Collections.singletonList("24=1"), got);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testARangeReadByPositionCanAskForAnother() throws Exception
+    {
+        final List<String> got = new ArrayList<String>();
+        IsoBoxReader reader = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box)
+            {
+                box.requestRange(12, 2, new IsoBoxContext.RangeReader()
+                {
+                    @Override
+                    public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader bytes) throws IOException
+                    {
+                        got.add("12=" + bytes.getUInt8());
+                        data.requestRange(9, 1, new IsoBoxContext.RangeReader()
+                        {
+                            @Override
+                            public void read(@NotNull IsoBoxContext inner, @NotNull SequentialReader innerBytes) throws IOException
+                            {
+                                got.add("9=" + innerBytes.getUInt8());
+                            }
+                        });
+                    }
+                });
+            }
+        }, "moov/stco");
+        byte[] file = join(box("mdat", new byte[] {1, 2, 3, 4, 5, 6}), box("moov", box("stco", new byte[0])));
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(reader)).read(IsoInput.of(new ByteArrayReader(file)), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Arrays.asList("12=5", "9=2"), got);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    /** A reader of {@code moov/stco} that asks for two bytes at each of {@code offsets} and stops the walk at the first it gets. */
+    private static IsoBoxReader stoppingRequester(final List<String> got, final long... offsets)
+    {
+        return IsoBoxReaders.on(new IsoBoxReaders.Callback()
         {
             @Override
             public void read(@NotNull IsoBoxContext box)
@@ -517,14 +739,333 @@ public class IsoBoxReadersTest
                     box.requestRange(offset, 2, new IsoBoxContext.RangeReader()
                     {
                         @Override
-                        public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader reader) throws IOException
+                        public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader bytes) throws IOException
                         {
-                            got.add(data.box().type + "@" + offset + "=" + reader.getUInt8() + "," + reader.getUInt8());
+                            got.add(offset + "=" + bytes.getUInt8());
+                            data.stop();
                         }
                     });
                 }
             }
-        }, "moov/stco")));
+        }, "moov/stco");
+    }
+
+    @Test
+    public void testStopEndsTheRangesOfKeptBoxes() throws Exception
+    {
+        final List<String> got = new ArrayList<String>();
+        IsoBoxReader reader = new IsoBoxReader()
+        {
+            @NotNull
+            @Override
+            public Iterable<String> getBoxPaths()
+            {
+                return Collections.singletonList("moov/stco");
+            }
+
+            @NotNull
+            @Override
+            public Iterable<String> getLocatingPaths()
+            {
+                return Collections.singletonList("moov");
+            }
+
+            @Override
+            public void readBox(@NotNull IsoBoxContext box)
+            {
+                for (final long offset : new long[] {12, 9, 10}) {
+                    box.requestRange(offset, 2, new IsoBoxContext.RangeReader()
+                    {
+                        @Override
+                        public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader bytes) throws IOException
+                        {
+                            got.add(offset + "=" + bytes.getUInt8());
+                            data.stop();
+                        }
+                    });
+                }
+            }
+        };
+        byte[] file = join(box("mdat", new byte[] {1, 2, 3, 4, 5, 6}), box("moov", box("stco", new byte[0])), box("free", new byte[1]));
+        List<String> errors = new ArrayList<String>();
+        List<String> reads = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Arrays.asList(reader, recorder("later", reads, "free")), 64)
+            .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Collections.singletonList("9=2"), got);
+        assertTrue(reads.toString(), reads.isEmpty());
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testAKeptBoxThatEndsEarlyGivesTheRangesItHolds() throws Exception
+    {
+        // 'mdat' announces 100 bytes and holds 6; 'meta' never comes, so 'mdat' is kept after 'moov'
+        byte[] file = join(box("moov", box("stco", new byte[0])), header(8 + 100, "mdat"), new byte[] {1, 2, 3, 4, 5, 6});
+        List<String> streamed = new ArrayList<String>();
+        List<String> streamedErrors = new ArrayList<String>();
+        rangeRequester(streamed, true, 4096, 24, 27, 29, 60)
+            .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(streamedErrors)));
+        assertEquals(Arrays.asList("mdat@24=1,2", "mdat@27=4,5"), streamed);
+        assertEquals(streamedErrors.toString(), 1, streamedErrors.size());
+
+        List<String> got = new ArrayList<String>();
+        List<String> errors = new ArrayList<String>();
+        rangeRequester(got, Arrays.asList("moov", "meta"), 4096, 24, 27, 29, 60)
+            .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(streamed, got);
+        assertEquals(errors.toString(), 1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("the input ends before that"));
+    }
+
+    @Test
+    public void testABoxTooLargeForAnArrayIsNotKept() throws Exception
+    {
+        // 'mdat' announces 3 GiB, more than an array holds, and the limit would allow keeping it
+        byte[] mdat = ByteBuffer.allocate(16 + 6).putInt(1).put("mdat".getBytes("ISO-8859-1")).putLong(16 + 3L * 1024 * 1024 * 1024)
+            .put(new byte[] {1, 2, 3, 4, 5, 6}).array();
+        byte[] file = join(box("moov", box("stco", new byte[0])), mdat);
+        List<String> got = new ArrayList<String>();
+        List<String> errors = new ArrayList<String>();
+        rangeRequester(got, Arrays.asList("moov", "meta"), Long.MAX_VALUE, 32, 35)
+            .read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Arrays.asList("mdat@32=1,2", "mdat@35=4,5"), got);
+        assertEquals(errors.toString(), 1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("the input ends before that"));
+    }
+
+    @Test
+    public void testNothingIsKeptOnceTheLocatingBoxesAreRead() throws Exception
+    {
+        byte[] file = join(box("moov", box("stco", new byte[0])), box("mdat", new byte[1000]));
+        final int[] read = new int[1];
+        InputStream in = new FilterInputStream(new ByteArrayInputStream(file))
+        {
+            @Override
+            public int read() throws IOException
+            {
+                int b = super.read();
+                if (b >= 0)
+                    read[0]++;
+                return b;
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) throws IOException
+            {
+                int n = super.read(buffer, offset, length);
+                read[0] += Math.max(n, 0);
+                return n;
+            }
+        };
+        rangeRequester(new ArrayList<String>(), true, 64 * 1024).read(in, IsoBoxContext.root(new Metadata(), collect(new ArrayList<String>())));
+        // three box headers, and the last skipped byte of 'mdat', which the iterator reads to check that it is there
+        assertEquals(8 + 8 + 8 + 1, read[0]);
+    }
+
+    @Test
+    public void testBoxesAboveTheBufferLimitAreNotKept() throws Exception
+    {
+        List<String> got = new ArrayList<String>();
+        byte[] file = join(box("mdat", new byte[] {1, 2, 3}), box("moov", box("stco", new byte[0])));
+        List<String> errors = new ArrayList<String>();
+        IsoBoxContext root = IsoBoxContext.root(new Metadata(), collect(errors));
+        rangeRequester(got, true, 2, 9).read(new ByteArrayInputStream(file), root);
+        assertTrue(got.isEmpty());
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("not read"));
+    }
+
+    @Test
+    public void testFreeBoxesAreNotKept() throws Exception
+    {
+        List<String> got = new ArrayList<String>();
+        byte[] file = join(box("free", new byte[] {1, 2, 3}), box("moov", box("stco", new byte[0])));
+        List<String> errors = new ArrayList<String>();
+        rangeRequester(got, true, 64, 9).read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertTrue(got.isEmpty());
+        assertEquals(1, errors.size());
+    }
+
+    @Test
+    public void testRangesBeforeTheirLocationAreReadByPositionFromAFile() throws Exception
+    {
+        List<String> got = new ArrayList<String>();
+        byte[] bytes = join(box("mdat", new byte[] {1, 2, 3, 4, 5, 6}), box("moov", box("stco", new byte[0])));
+        File file = File.createTempFile("boxes", ".mp4");
+        try {
+            FileOutputStream out = new FileOutputStream(file);
+            out.write(bytes);
+            out.close();
+            List<String> errors = new ArrayList<String>();
+            IsoBoxContext root = IsoBoxContext.root(new Metadata(), collect(errors));
+            // 'moov' is not named as locating, so nothing is kept; the file is read by position instead
+            rangeRequester(got, false, 64, 12, 9, 100).read(IsoInput.of(file), root);
+            assertEquals(Arrays.asList("file@9=2,3", "file@12=5,6"), got);
+            assertEquals(1, errors.size());
+            assertTrue(errors.get(0), errors.get(0).contains("outside the input"));
+        } finally {
+            assertTrue(file.delete());
+        }
+    }
+
+    @Test
+    public void testAnInputOfAStreamReadsLikeTheStream() throws Exception
+    {
+        List<String> got = new ArrayList<String>();
+        byte[] file = join(box("mdat", new byte[] {1, 2, 3}), box("moov", box("stco", new byte[0])));
+        List<String> errors = new ArrayList<String>();
+        rangeRequester(got, true, 64, 9).read(IsoInput.of(new ByteArrayInputStream(file)), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Collections.singletonList("mdat@9=2,3"), got);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testRangesBeyondTwoGibAreReadByPositionFromAFile() throws Exception
+    {
+        // 'mdat' with a 64-bit size of 2.5 GiB, then 'moov'; the walk passes 'mdat' by position arithmetic alone
+        final long mdatSize = 2560L * 1024 * 1024;
+        final byte[] mdatHeader = ByteBuffer.allocate(16).putInt(1).put("mdat".getBytes("ISO-8859-1")).putLong(mdatSize).array();
+        final byte[] moov = box("moov", box("stco", new byte[0]));
+        IsoInput.Seekable input = new IsoInput.Seekable()
+        {
+            @Override
+            public long length()
+            {
+                return mdatSize + moov.length;
+            }
+
+            @Override
+            public void read(long position, @NotNull byte[] buffer, int offset, int count)
+            {
+                for (int i = 0; i < count; i++) {
+                    long at = position + i;
+                    buffer[offset + i] = at < 16 ? mdatHeader[(int) at] : at >= mdatSize ? moov[(int) (at - mdatSize)] : (byte) at;
+                }
+            }
+        };
+        List<String> got = new ArrayList<String>();
+        List<String> errors = new ArrayList<String>();
+        long offset = 2400L * 1024 * 1024 + 1;
+        rangeRequester(got, false, 64, offset).read(input, IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Collections.singletonList("file@" + offset + "=" + (offset & 0xff) + "," + ((offset + 1) & 0xff)), got);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testNullTerminatedReadOnARangeReadByPositionDoesNotAllocateMaxLength() throws Exception
+    {
+        final byte[] file = join(box("mdat", new byte[] {'o', 'k', 0, 'x'}), box("moov", box("stco", new byte[0])));
+        IsoInput.Seekable input = new IsoInput.Seekable()
+        {
+            @Override
+            public long length()
+            {
+                return file.length;
+            }
+
+            @Override
+            public void read(long position, @NotNull byte[] buffer, int offset, int count)
+            {
+                System.arraycopy(file, (int) position, buffer, offset, count);
+            }
+        };
+        final List<String> got = new ArrayList<String>();
+        IsoBoxReader reader = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box)
+            {
+                box.requestRange(8, 4, new IsoBoxContext.RangeReader()
+                {
+                    @Override
+                    public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader reader) throws IOException
+                    {
+                        got.add(new String(reader.getNullTerminatedBytes(Integer.MAX_VALUE, false), "ISO-8859-1"));
+                        got.add(String.valueOf((char) reader.getByte()));
+                    }
+                });
+            }
+        }, "moov/stco");
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(reader)).read(input, IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Arrays.asList("ok", "x"), got);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testNothingIsKeptWhenTheInputIsReadByPosition() throws Exception
+    {
+        List<String> got = new ArrayList<String>();
+        byte[] bytes = join(box("mdat", new byte[] {1, 2, 3}), box("moov", box("stco", new byte[0])));
+        File file = File.createTempFile("boxes", ".mp4");
+        try {
+            FileOutputStream out = new FileOutputStream(file);
+            out.write(bytes);
+            out.close();
+            List<String> errors = new ArrayList<String>();
+            // a limit of 2 would stop 'mdat' from being kept, but by position it is not needed
+            rangeRequester(got, true, 2, 9).read(IsoInput.of(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+            assertEquals(Collections.singletonList("file@9=2,3"), got);
+            assertTrue(errors.toString(), errors.isEmpty());
+        } finally {
+            assertTrue(file.delete());
+        }
+    }
+
+    @Test
+    public void testBoxesAreKeptUpToTheBufferLimitInAll() throws Exception
+    {
+        List<String> got = new ArrayList<String>();
+        byte[] file = join(box("mdat", new byte[] {1, 2, 3}), box("mdat", new byte[] {4, 5, 6}), box("moov", box("stco", new byte[0])));
+        List<String> errors = new ArrayList<String>();
+        // either 'mdat' fits a limit of 4, but not both
+        rangeRequester(got, true, 4, 9, 20).read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Collections.singletonList("mdat@9=2,3"), got);
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("1 range of data (2 bytes, from input offset 20) not read"));
+    }
+
+    @Test
+    public void testRangesAboveTheBufferLimitAreNotReadByPosition() throws Exception
+    {
+        final byte[] file = join(box("mdat", new byte[] {1, 2, 3, 4}), box("moov", box("stco", new byte[0])));
+        IsoInput.Seekable input = new IsoInput.Seekable()
+        {
+            @Override
+            public long length()
+            {
+                return file.length;
+            }
+
+            @Override
+            public void read(long position, @NotNull byte[] buffer, int offset, int count)
+            {
+                System.arraycopy(file, (int) position, buffer, offset, count);
+            }
+        };
+        final List<String> got = new ArrayList<String>();
+        IsoBoxReader reader = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box)
+            {
+                for (final int length : new int[] {4, 3}) {
+                    box.requestRange(8, length, new IsoBoxContext.RangeReader()
+                    {
+                        @Override
+                        public void read(@NotNull IsoBoxContext data, @NotNull SequentialReader reader) throws IOException
+                        {
+                            got.add(length + "=" + reader.getBytes(length).length);
+                        }
+                    });
+                }
+            }
+        }, "moov/stco");
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(reader), 3).read(input, IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(Collections.singletonList("3=3"), got);
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("Range at input offset 8 (4 bytes) is too large to read into memory"));
     }
 
     @Test
@@ -550,20 +1091,16 @@ public class IsoBoxReadersTest
     }
 
     @Test
-    public void testRangesBeforeTheirLocationNeedASecondPass() throws Exception
+    public void testRangesBeforeTheirLocationAreReportedWhenNothingKeepsThem() throws Exception
     {
         List<String> got = new ArrayList<String>();
         byte[] file = join(box("mdat", new byte[] {1, 2, 3}), box("moov", box("stco", new byte[0])));
-        IsoBoxReaders readers = rangeRequester(got, 9);
         List<String> errors = new ArrayList<String>();
-        IsoBoxContext root = IsoBoxContext.root(new Metadata(), collect(errors));
-        readers.read(new IsoBoxIterator(new ByteArrayInputStream(file)), root);
+        // 'moov' is not named as locating, so 'mdat' is passed unread and the range cannot be served
+        rangeRequester(got, 9).read(new ByteArrayInputStream(file), IsoBoxContext.root(new Metadata(), collect(errors)));
         assertTrue(got.isEmpty());
-        assertTrue(IsoBoxReaders.hasPendingRanges(root));
-        readers.readRanges(new IsoBoxIterator(new ByteArrayInputStream(file)), root);
-        assertEquals(Collections.singletonList("mdat@9=2,3"), got);
-        assertFalse(IsoBoxReaders.hasPendingRanges(root));
-        assertTrue(errors.isEmpty());
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("1 range of data (2 bytes, from input offset 9) not read"));
     }
 
     @Test(expected = IllegalArgumentException.class)
@@ -725,6 +1262,39 @@ public class IsoBoxReadersTest
     {
         IsoBoxContext root = IsoBoxContext.root(new Metadata(), collect(errors));
         readers.read(new IsoBoxIterator(new ByteArrayInputStream(file)), root);
+    }
+
+    @Test
+    public void testProblemsBeyondTheLimitAreDropped() throws Exception
+    {
+        IsoBoxReader boom = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                throw new IOException("bad");
+            }
+        }, "bad!");
+        byte[][] boxes = new byte[IsoBoxContext.MAX_ERRORS + 50][];
+        for (int i = 0; i < boxes.length; i++)
+            boxes[i] = box("bad!", new byte[0]);
+        List<String> errors = new ArrayList<String>();
+        new IsoBoxReaders(PLAIN, Collections.singletonList(boom)).read(new ByteArrayInputStream(join(boxes)), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertEquals(IsoBoxContext.MAX_ERRORS + 1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).startsWith("Error reading box 'bad!': bad"));
+        assertTrue(errors.get(IsoBoxContext.MAX_ERRORS - 1), errors.get(IsoBoxContext.MAX_ERRORS - 1).startsWith("Error reading box 'bad!': bad"));
+        assertEquals("More than 100 problems in this file; the rest are not reported", errors.get(IsoBoxContext.MAX_ERRORS));
+    }
+
+    @Test
+    public void testTheLimitHoldsWhenTheCountCannotGrow() throws Exception
+    {
+        List<String> errors = new ArrayList<String>();
+        IsoBoxContext root = IsoBoxContext.root(new Metadata(), collect(errors));
+        root._walk.errorsReported = Integer.MAX_VALUE;
+        root.addError("one more");
+        root.addError("and another");
+        assertEquals(Collections.<String>emptyList(), errors);
     }
 
     private static IsoBoxContext.ErrorHandler collect(final List<String> errors)

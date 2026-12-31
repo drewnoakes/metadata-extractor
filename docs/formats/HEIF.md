@@ -27,6 +27,17 @@ Java joins the extents of an item in memory before handing it to its reader. An
 item whose extents add up to more than 64 MiB, or that has an extent with a
 negative or overflowing offset or length, is reported as an error and not read.
 
+Java-only behavior: item data (`Exif`, `mime` items) is located by `meta/iloc`
+and read from `mdat` on the way through the file. When `mdat` precedes `meta`,
+a `File` or `RandomAccessReader` input (`HeifMetadataReader.readMetadata(IsoInput)`,
+`readMetadata(File)`, or `ImageMetadataReader.readMetadata(File)`) reads the
+item data by position after the walk; an `InputStream` input keeps the top-level
+boxes before `meta` in memory until `meta` is read, up to
+`IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD` (64 MiB) in all, and reports the
+items as not read beyond that. Item data is handed over in input order in each
+of these cases. With `meta` before `mdat`, the usual order, nothing is buffered
+either way.
+
 This is not a complete feature inventory. Do not
 infer equivalent item, property, Exif, XMP, thumbnail, or transformation support
 from the shared format name. Compare the same sample bytes and the applicable

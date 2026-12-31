@@ -25,6 +25,7 @@ import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.mov.QuickTimeDirectory;
 import com.drew.metadata.mov.atoms.Atom;
+import com.drew.metadata.mov.media.QuickTimeVideoDirectory;
 import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
 import org.junit.Test;
 
@@ -45,6 +46,8 @@ public class QuickTimeMetadataReaderTest
     private static final int MVHD_PAYLOAD_LENGTH = 100;
     private static final int FREE_LENGTH = 16;
     private static final int NESTING_LIMIT = 100;
+    private static final String ARTIST_KEY = "com.apple.quicktime.artist";
+    private static final String SPATIAL_AGGRESSORS_SEEN_KEY = "com.apple.quicktime.spatial.aggressors-seen";
 
     @Test
     public void testDeeplyNestedAtomsReportErrorRatherThanOverflowingStack() throws Exception
@@ -127,10 +130,37 @@ public class QuickTimeMetadataReaderTest
     }
 
     @Test
+    public void testSampleTableEntryCountDoesNotPresizeBeyondCap() throws Exception
+    {
+        // Each atom declares 0x7FFFFFFE entries but holds none
+        for (String type : new String[]{"stts", "stsd"}) {
+            QuickTimeVideoDirectory directory = readVideoDirectory(createVideoTrackBytes(type, 0x7FFFFFFE, new byte[0]));
+
+            assertTrue(containsError(directory, "End of data reached."));
+        }
+    }
+
+    @Test
+    public void testVideoSampleDescriptionIsParsed() throws Exception
+    {
+        // Width and height follow 32 bytes of other fields in an 86-byte video sample description
+        byte[] description = new byte[86];
+        writeUInt32(description, 0, description.length);
+        writeString(description, 4, "avc1");
+        writeUInt32(description, 32, (640 << 16) | 480);
+
+        QuickTimeVideoDirectory directory = readVideoDirectory(createVideoTrackBytes("stsd", 1, description));
+
+        assertFalse(directory.hasErrors());
+        assertEquals(640, directory.getInt(QuickTimeVideoDirectory.TAG_WIDTH));
+        assertEquals(480, directory.getInt(QuickTimeVideoDirectory.TAG_HEIGHT));
+    }
+
+    @Test
     public void testOversizedIntegerMetadataValueReportsError() throws Exception
     {
         Metadata metadata = ImageMetadataReader.readMetadata(
-            new ByteArrayInputStream(createIntegerMetadataItemBytes(new byte[] { 0, 0, 0, 1, 2 })));
+            new ByteArrayInputStream(createIntegerMetadataItemBytes(ARTIST_KEY, 22, new byte[] { 0, 0, 0, 1, 2 })));
 
         QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
 
@@ -143,12 +173,58 @@ public class QuickTimeMetadataReaderTest
     public void testIntegerMetadataValueIsParsed() throws Exception
     {
         Metadata metadata = ImageMetadataReader.readMetadata(
-            new ByteArrayInputStream(createIntegerMetadataItemBytes(new byte[] { 1, 2 })));
+            new ByteArrayInputStream(createIntegerMetadataItemBytes(ARTIST_KEY, 22, new byte[] { 1, 2 })));
 
         QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
 
         assertNotNull(directory);
         assertEquals(0x0102, directory.getInt(QuickTimeMetadataDirectory.TAG_ARTIST));
+    }
+
+    @Test
+    public void testSignedIntegerMetadataValueIsParsed() throws Exception
+    {
+        // iPhone spatial videos store this key as a 4-byte signed integer (type 21)
+        QuickTimeMetadataDirectory directory = readMetadataDirectory(
+            createIntegerMetadataItemBytes(SPATIAL_AGGRESSORS_SEEN_KEY, 21, new byte[] { 0, 0, 0, 1 }));
+
+        assertEquals(1, directory.getInt(QuickTimeMetadataDirectory.TAG_SPATIAL_AGGRESSORS_SEEN));
+    }
+
+    @Test
+    public void testShortSignedIntegerMetadataValueIsSignExtended() throws Exception
+    {
+        QuickTimeMetadataDirectory directory = readMetadataDirectory(
+            createIntegerMetadataItemBytes(SPATIAL_AGGRESSORS_SEEN_KEY, 21, new byte[] { (byte)0xFF, (byte)0xFE }));
+
+        assertEquals(-2, directory.getInt(QuickTimeMetadataDirectory.TAG_SPATIAL_AGGRESSORS_SEEN));
+    }
+
+    @Test
+    public void testEightByteSignedIntegerMetadataValueIsParsed() throws Exception
+    {
+        QuickTimeMetadataDirectory directory = readMetadataDirectory(
+            createIntegerMetadataItemBytes(SPATIAL_AGGRESSORS_SEEN_KEY, 21, new byte[] { (byte)0xFF, 0, 0, 0, 0, 0, 0, 1 }));
+
+        assertEquals(0xFF00000000000001L, directory.getLong(QuickTimeMetadataDirectory.TAG_SPATIAL_AGGRESSORS_SEEN));
+    }
+
+    @Test
+    public void testInvalidSignedIntegerMetadataSizeReportsError() throws Exception
+    {
+        QuickTimeMetadataDirectory directory = readMetadataDirectory(
+            createIntegerMetadataItemBytes(SPATIAL_AGGRESSORS_SEEN_KEY, 21, new byte[] { 0, 0, 0, 0, 1 }));
+
+        assertTrue(containsError(directory, "Invalid signed integer size: 5"));
+        assertFalse(directory.containsTag(QuickTimeMetadataDirectory.TAG_SPATIAL_AGGRESSORS_SEEN));
+    }
+
+    private static QuickTimeMetadataDirectory readMetadataDirectory(byte[] bytes) throws Exception
+    {
+        Metadata metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(bytes));
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        return directory;
     }
 
     @Test
@@ -206,11 +282,10 @@ public class QuickTimeMetadataReaderTest
 
     /**
      * Builds a file holding 'ftyp', then a 'meta' atom with an 'mdta' handler, one key, and one
-     * 'ilst' item whose 'data' atom is a big-endian signed integer (type 22) with the given bytes.
+     * 'ilst' item whose 'data' atom has the given type indicator and value bytes.
      */
-    private static byte[] createIntegerMetadataItemBytes(byte[] value)
+    private static byte[] createIntegerMetadataItemBytes(String key, int dataType, byte[] value)
     {
-        final String key = "com.apple.quicktime.artist";
         final int handlerLength = 33;
         final int keysLength = 8 + 8 + 8 + key.length();
         final int dataLength = 8 + 8 + value.length;
@@ -242,7 +317,7 @@ public class QuickTimeMetadataReaderTest
 
         // The type indicator and locale precede the value
         writeAtomHeader(bytes, offset, dataLength, "data");
-        writeUInt32(bytes, offset + 8, 22);
+        writeUInt32(bytes, offset + 8, dataType);
         System.arraycopy(value, 0, bytes, offset + 16, value.length);
 
         return bytes;
@@ -283,6 +358,49 @@ public class QuickTimeMetadataReaderTest
         writeUInt32(bytes, FTYP_LENGTH + 8 + 8 + 16, TEST_DURATION);
 
         return bytes;
+    }
+
+    /**
+     * Builds 'moov/trak/mdia' holding a 'vide' handler, then 'minf/stbl' holding one atom of the
+     * given type with its entry count followed by {@code entries}.
+     */
+    private static byte[] createVideoTrackBytes(String type, long entryCount, byte[] entries)
+    {
+        int hdlrLength = 33;
+        int tableLength = 16 + entries.length;
+        int stblLength = 8 + tableLength;
+        int minfLength = 8 + stblLength;
+        int mdiaLength = 8 + hdlrLength + minfLength;
+        int trakLength = 8 + mdiaLength;
+        int moovLength = 8 + trakLength;
+
+        byte[] bytes = new byte[FTYP_LENGTH + moovLength];
+        writeFileType(bytes);
+        int offset = FTYP_LENGTH;
+        writeAtomHeader(bytes, offset, moovLength, "moov");
+        writeAtomHeader(bytes, offset += 8, trakLength, "trak");
+        writeAtomHeader(bytes, offset += 8, mdiaLength, "mdia");
+        // Version and flags, component type and subtype, 12 reserved bytes, then an empty name
+        writeAtomHeader(bytes, offset += 8, hdlrLength, "hdlr");
+        writeString(bytes, offset + 12, "mhlr");
+        writeString(bytes, offset + 16, "vide");
+        writeAtomHeader(bytes, offset += hdlrLength, minfLength, "minf");
+        writeAtomHeader(bytes, offset += 8, stblLength, "stbl");
+        // Version and flags, then the entry count
+        writeAtomHeader(bytes, offset += 8, tableLength, type);
+        writeUInt32(bytes, offset + 12, entryCount);
+        System.arraycopy(entries, 0, bytes, offset + 16, entries.length);
+
+        return bytes;
+    }
+
+    private static QuickTimeVideoDirectory readVideoDirectory(byte[] bytes) throws Exception
+    {
+        Metadata metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(bytes));
+        QuickTimeVideoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeVideoDirectory.class);
+
+        assertNotNull(directory);
+        return directory;
     }
 
     private static void assertMovieHeaderParsed(byte[] bytes) throws Exception

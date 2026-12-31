@@ -20,6 +20,8 @@
 package com.drew.imaging.mp4;
 
 import com.drew.imaging.ImageMetadataReader;
+import com.drew.lang.SequentialByteArrayReader;
+import com.drew.lang.SequentialReader;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.mp4.Mp4Directory;
@@ -65,6 +67,20 @@ public class Mp4MetadataReaderTest
 
         assertNotNull(directory);
         assertFalse(containsError(directory, "Box nesting too deep."));
+        assertEquals(TEST_DURATION, (long)directory.getLong(Mp4Directory.TAG_DURATION));
+        assertEquals(TEST_TIME_SCALE, (long)directory.getLong(Mp4Directory.TAG_TIME_SCALE));
+    }
+
+    @Test
+    public void testReadMetadataFromSequentialReader() throws Exception
+    {
+        SequentialReader reader = new SequentialByteArrayReader(createMovieHeaderBytes());
+        reader.setMotorolaByteOrder(false);
+
+        Mp4Directory directory = Mp4MetadataReader.readMetadata(reader).getFirstDirectoryOfType(Mp4Directory.class);
+
+        assertNotNull(directory);
+        assertFalse(directory.hasErrors());
         assertEquals(TEST_DURATION, (long)directory.getLong(Mp4Directory.TAG_DURATION));
         assertEquals(TEST_TIME_SCALE, (long)directory.getLong(Mp4Directory.TAG_TIME_SCALE));
     }

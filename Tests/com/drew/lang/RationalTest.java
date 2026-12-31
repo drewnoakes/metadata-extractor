@@ -267,4 +267,42 @@ public class RationalTest
         assertEquals(1, s.getNumerator());
         assertEquals(2, s.getDenominator());
     }
+
+    @Test(timeout = 5000)
+    public void getSimplifiedInstance_MinValueNumerator()
+    {
+        Rational s = new Rational(Long.MIN_VALUE, 600).getSimplifiedInstance();
+
+        assertEquals(Long.MIN_VALUE / 8, s.getNumerator());
+        assertEquals(75, s.getDenominator());
+    }
+
+    @Test(timeout = 5000)
+    public void getSimplifiedInstance_MinValueDenominator()
+    {
+        Rational s = new Rational(600, Long.MIN_VALUE).getSimplifiedInstance();
+
+        assertEquals(-75, s.getNumerator());
+        assertEquals(-(Long.MIN_VALUE / 8), s.getDenominator());
+    }
+
+    @Test(timeout = 5000)
+    public void getSimplifiedInstance_MinValueThatCannotBeNegated()
+    {
+        Rational s = new Rational(3, Long.MIN_VALUE).getSimplifiedInstance();
+
+        assertEquals(3, s.getNumerator());
+        assertEquals(Long.MIN_VALUE, s.getDenominator());
+
+        s = new Rational(Long.MIN_VALUE, -3).getSimplifiedInstance();
+
+        assertEquals(Long.MIN_VALUE, s.getNumerator());
+        assertEquals(-3, s.getDenominator());
+    }
+
+    @Test(timeout = 5000)
+    public void toSimpleString_MinValue()
+    {
+        assertEquals("-1152921504606846976/75", new Rational(Long.MIN_VALUE, 600).toSimpleString(true));
+    }
 }

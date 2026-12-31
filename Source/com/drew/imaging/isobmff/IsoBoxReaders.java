@@ -26,6 +26,7 @@ import com.drew.lang.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -47,6 +48,16 @@ import java.util.List;
  * several readers, or with a reader and registered paths below it, is read into memory once
  * (up to {@code maxBufferedPayload}) so each reader and the descent start from the beginning of
  * the payload.
+ * <p>
+ * Data that boxes locate by input position rather than by path, such as HEIF items or track
+ * samples, is asked for with {@link IsoBoxContext#requestRange} and read on the way through the
+ * box it lies in, usually {@code mdat}. When that box comes before the box that locates the data,
+ * the walk has passed it by the time the range is asked for. Reading a file or a random access
+ * reader (see {@link IsoInput}) serves such ranges by position at the end, each up to
+ * {@code maxBufferedPayload}. Reading a stream, the walk keeps the top-level boxes it would
+ * skip, up to {@code maxBufferedPayload} in all, until it has read every box the readers name in
+ * {@link IsoBoxReader#getLocatingPaths}; with the usual order, {@code meta} or {@code moov} before
+ * {@code mdat}, nothing is kept. Ranges that could not be read either way are reported.
  * <p>
  * A problem in one box is reported to the file context's error handler and the walk goes on
  * with the next box. When the input ends inside a box, that is reported once, as a
@@ -91,6 +102,8 @@ public final class IsoBoxReaders
     private final Node _root;
     /** Every reader, in the order the readers of one box run: the layout's first, then as passed. */
     private final List<IsoBoxReader> _order;
+    /** How many boxes the readers name in {@link IsoBoxReader#getLocatingPaths}. */
+    private int _locatingCount;
     private static final List<Node> NOWHERE = Collections.singletonList(new Node());
 
     /** A walk with {@link #DEFAULT_MAX_BUFFERED_PAYLOAD}. */
@@ -101,8 +114,8 @@ public final class IsoBoxReaders
 
     /**
      * @param maxBufferedPayload the largest payload read into memory for several readers of one
-     *                           box
-     *                           or for ranges that overlap
+     *                           box, for ranges that overlap, or for a range read by position, and
+     *                           the most the walk keeps in all for ranges asked for later
      */
     public IsoBoxReaders(@NotNull IsoBoxLayout layout, @NotNull Iterable<? extends IsoBoxReader> readers, long maxBufferedPayload)
     {
@@ -122,6 +135,7 @@ public final class IsoBoxReaders
         _maxBufferedPayload = checkMaxBufferedPayload(maxBufferedPayload);
         _root = compiled._root;
         _order = compiled._order;
+        _locatingCount = compiled._locatingCount;
     }
 
     private static long checkMaxBufferedPayload(long maxBufferedPayload)
@@ -153,82 +167,136 @@ public final class IsoBoxReaders
             if (!node.readers.contains(reader))
                 node.readers.add(reader);
         }
+        for (String path : reader.getLocatingPaths()) {
+            Node node = _root;
+            for (String segment : path.split("/"))
+                node = node.child(segment);
+            if (node.locating < 0)
+                node.locating = _locatingCount++;
+        }
     }
 
     /**
-     * Reads {@code inputStream}, starting from the file context {@code root} (see
-     * {@link IsoBoxContext#root}).
-     * Ranges asked for that could not be read are reported as errors; to read them in a second
-     * pass over a marked stream, see {@link #read(InputStream, IsoBoxContext, int)}.
+     * Reads {@code input}, starting from the file context {@code root} (see
+     * {@link IsoBoxContext#root}). A stream is read once from the start: ranges asked for after
+     * the walk passed their box are served from the boxes it kept (see
+     * {@link IsoBoxReader#getLocatingPaths}). A file or a random access reader is read by
+     * position for such ranges at the end instead, so nothing is kept. Ranges that could not be
+     * read either way are reported as errors.
+     *
+     * @throws IOException if a file cannot be opened or closed; problems in the data are reported
+     *                     to the file context's error handler, not thrown
      */
+    public void read(@NotNull IsoInput input, @NotNull IsoBoxContext root) throws IOException
+    {
+        if (input.stream != null) {
+            read(input.stream, root);
+        } else if (input.file != null) {
+            RandomAccessFile file = new RandomAccessFile(input.file, "r");
+            try {
+                read(new IsoInput.SeekableFile(file), root);
+            } finally {
+                file.close();
+            }
+        } else {
+            read(new IsoInput.SeekableReader(input.reader), root);
+        }
+    }
+
+    /** Reads a stream; see {@link #read(IsoInput, IsoBoxContext)}. */
     public void read(@NotNull InputStream inputStream, @NotNull IsoBoxContext root)
     {
         read(new IsoBoxIterator(inputStream), root);
-        reportPendingRanges(root);
     }
 
     /**
-     * Reads {@code inputStream} like {@link #read(InputStream, IsoBoxContext)}. Data that comes
-     * before the boxes that locate it, such as HEIF items in an {@code mdat} before
-     * {@code meta}, needs a second pass: if {@code rereadLimit} is positive and the stream
-     * supports {@link InputStream#mark}, the stream is marked with that limit and read again for
-     * that data only. Data that still could not be read is reported as an error.
+     * Reads {@code boxes} like a stream (see {@link #read(IsoInput, IsoBoxContext)}), starting from
+     * the file context {@code root} (see {@link IsoBoxContext#root}).
      */
-    public void read(@NotNull InputStream inputStream, @NotNull IsoBoxContext root, int rereadLimit)
+    public void read(@NotNull IsoBoxIterator boxes, @NotNull IsoBoxContext root)
     {
-        boolean marked = rereadLimit > 0 && inputStream.markSupported();
-        if (marked)
-            inputStream.mark(rereadLimit);
-        read(new IsoBoxIterator(inputStream), root);
-        if (marked && hasPendingRanges(root)) {
-            try {
-                inputStream.reset();
-                readRanges(new IsoBoxIterator(inputStream), root);
-            } catch (IOException e) {
-                root.addError("Unable to read the input a second time: " + e.getMessage());
-            }
+        walk(boxes, root);
+        reportPendingRanges(root);
+    }
+
+    /** Reads {@code input} once from the start, then the pending ranges by position. */
+    void read(@NotNull IsoInput.Seekable input, @NotNull IsoBoxContext root) throws IOException
+    {
+        root._walk.seekable = input;
+        try {
+            walk(new IsoBoxIterator(new SeekingSequentialReader(input), -1), root);
+            seekRanges(input, root, -1);
+        } finally {
+            root._walk.seekable = null;
         }
         reportPendingRanges(root);
     }
 
     /**
-     * Reads {@code boxes}, starting from the file context {@code root} (see
-     * {@link IsoBoxContext#root}).
-     * Ranges asked for that came before the boxes that located them stay pending (see
-     * {@link #hasPendingRanges}): follow with {@link #readRanges} over a second pass, or with
-     * {@link #reportPendingRanges}.
+     * Reads the pending ranges that start before input offset {@code end} from {@code input} by
+     * position, in order, and those their readers ask for in turn; all of them if {@code end} is -1.
      */
-    public void read(@NotNull IsoBoxIterator boxes, @NotNull IsoBoxContext root)
+    private void seekRanges(IsoInput.Seekable input, IsoBoxContext root, long end) throws IOException
+    {
+        long length = input.length();
+        Ranges pending = root._walk.ranges;
+        while (!root._walk.stopped) {
+            List<Ranges.Range> ranges = end == -1 ? pending.takeAll() : pending.take(0, end);
+            if (ranges.isEmpty())
+                return;
+            for (Ranges.Range range : ranges) {
+                if (root._walk.stopped)
+                    return;
+                if (range.offset < 0 || range.length < 0 || range.length > length || range.offset > length - range.length) {
+                    root.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) lies outside the input; skipped");
+                    continue;
+                }
+                if (range.length > Math.min(_maxBufferedPayload, Integer.MAX_VALUE)) {
+                    root.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) is too large to read into memory; skipped");
+                    continue;
+                }
+                try {
+                    byte[] bytes = new byte[(int) range.length];
+                    input.read(range.offset, bytes, 0, bytes.length);
+                    range.reader.read(root, new OffsetByteArrayReader(bytes, 0, 0));
+                } catch (IOException e) {
+                    root.addError("Error reading range at input offset " + range.offset + ": " + e.getMessage(), e);
+                }
+            }
+        }
+    }
+
+    /** Walks {@code boxes} from the top level; ranges not served stay pending on {@code root}. */
+    private void walk(@NotNull IsoBoxIterator boxes, @NotNull IsoBoxContext root)
     {
         root._nodes = _root.self;
         root._walk.readers = this;
-        new Walk().walk(boxes, root, _root.self);
-        root.done();
-    }
-
-    /**
-     * Reads {@code boxes}, a second pass over the same input, for the pending ranges only, then
-     * reports those still not served.
-     */
-    public void readRanges(@NotNull IsoBoxIterator boxes, @NotNull IsoBoxContext root)
-    {
-        root._walk.readers = this;
-        new Walk().walk(boxes, root, NOWHERE);
-        reportPendingRanges(root);
+        root._walk.locatingLeft = _locatingCount;
+        root._walk.locatingSeen = _locatingCount == 0 ? null : new boolean[_locatingCount];
+        try {
+            Walk walk = new Walk();
+            walk.walk(boxes, root, _root.self);
+            root.done();
+            walk.serveKept(root);
+        } finally {
+            root._walk.releaseRetained();
+        }
     }
 
     /** Whether ranges asked for are still unserved. */
-    public static boolean hasPendingRanges(@NotNull IsoBoxContext root)
+    private static boolean hasPendingRanges(@NotNull IsoBoxContext root)
     {
         return !root._walk.ranges.isEmpty();
     }
 
-    /** Reports the ranges still unserved as one error and forgets them. */
-    public static void reportPendingRanges(@NotNull IsoBoxContext root)
+    /** Reports the ranges still unserved as one error and forgets them; a walk that a reader ended only forgets them. */
+    private static void reportPendingRanges(@NotNull IsoBoxContext root)
     {
         if (!hasPendingRanges(root))
             return;
         List<Ranges.Range> ranges = root._walk.ranges.takeAll();
+        if (root._walk.stopped)
+            return;
         long bytes = 0;
         for (Ranges.Range range : ranges)
             bytes += range.length;
@@ -257,17 +325,14 @@ public final class IsoBoxReaders
                             + container + "'; read to the end of '" + container + "'");
                     }
                     List<Node> next = step(nodes, box);
-                    Ranges ranges = parent._walk.ranges;
-                    if (next.isEmpty() && !ranges.isEmpty()) {
-                        long end = box.payloadSize == -1 ? Long.MAX_VALUE : box.payloadOffset + box.payloadSize;
-                        if (ranges.within(box.payloadOffset, end))
-                            serve(boxes, new IsoBoxContext(parent, box), ranges.take(box.payloadOffset, end));
+                    if (next.isEmpty()) {
+                        skip(boxes, parent, box);
+                        if (parent == parent.root())
+                            serveKept(parent);
                         if (_ended || parent._walk.stopped)
                             return;
                         continue;
                     }
-                    if (next.isEmpty())
-                        continue;
                     IsoBoxContext context = new IsoBoxContext(parent, box);
                     context._nodes = next;
                     try {
@@ -278,7 +343,10 @@ public final class IsoBoxReaders
                     } catch (IOException e) {
                         report(context, "Error reading box '" + box.type + "': " + e.getMessage(), e);
                     }
+                    located(parent.root(), next);
                     context.done();
+                    if (parent == parent.root())
+                        serveKept(parent);
                     if (_ended)
                         return;
                     if (parent._walk.stopped)
@@ -287,6 +355,91 @@ public final class IsoBoxReaders
             } catch (IOException e) {
                 report(parent, String.valueOf(e.getMessage()), e);
             }
+        }
+
+        /**
+         * Hands the ranges asked for in kept boxes to their readers, in input order, and those
+         * the readers ask for in turn.
+         */
+        void serveKept(IsoBoxContext root)
+        {
+            WalkState state = root._walk;
+            while (!state.keptRanges.isEmpty()) {
+                for (Ranges.Range range : state.keptRanges.takeAll()) {
+                    if (state.stopped)
+                        return;
+                    IsoBoxContext.Retained kept = state.retained(range.offset, range.length);
+                    if (kept != null)
+                        kept.serve(range);
+                }
+            }
+        }
+
+        /** Counts the locating boxes among {@code nodes} that the walk reads for the first time. */
+        private void located(IsoBoxContext root, List<Node> nodes)
+        {
+            if (root._walk.locatingLeft == 0)
+                return;
+            for (Node node : nodes) {
+                if (node.locating >= 0 && !root._walk.locatingSeen[node.locating]) {
+                    root._walk.locatingSeen[node.locating] = true;
+                    root._walk.locatingLeft--;
+                }
+            }
+        }
+
+        /**
+         * Passes a box no reader is registered for: serves the pending ranges in it, and keeps
+         * it (see {@link IsoBoxReader#getLocatingPaths}) while a locating box is still to come.
+         */
+        private void skip(IsoBoxIterator boxes, IsoBoxContext parent, IsoBox box) throws IOException
+        {
+            IsoBoxContext root = parent.root();
+            Ranges ranges = root._walk.ranges;
+            long end = box.payloadSize == -1 ? Long.MAX_VALUE : box.payloadOffset + box.payloadSize;
+            boolean wanted = ranges.within(box.payloadOffset, end);
+            if (keeps(root, parent, box)) {
+                IsoBoxContext context = new IsoBoxContext(parent, box);
+                IsoBoxContext.Retained kept;
+                try {
+                    kept = new IsoBoxContext.Retained(context, boxes.payloadBytesAvailable());
+                } catch (IOException e) {
+                    report(context, "Error reading box '" + box.type + "': " + e.getMessage(), e);
+                    return;
+                }
+                root._walk.retain(kept);
+                root._walk.retainedBytes += kept.bytes.length;
+                if (wanted) {
+                    for (Ranges.Range range : ranges.take(box.payloadOffset, end)) {
+                        if (root._walk.stopped)
+                            return;
+                        if (kept.covers(range.offset, range.length))
+                            kept.serve(range);
+                        else if (kept.bytes.length == box.payloadSize)
+                            context.addError("Range at input offset " + range.offset + " (" + range.length + " bytes) runs past the end of '" + box.type + "'; skipped");
+                    }
+                }
+            } else if (wanted) {
+                if (root._walk.seekable != null) {
+                    seekRanges(root._walk.seekable, root, box.payloadOffset);
+                    if (root._walk.stopped)
+                        return;
+                }
+                serve(boxes, new IsoBoxContext(parent, box), ranges.take(box.payloadOffset, end));
+            }
+        }
+
+        /**
+         * Whether to keep {@code box}: a top-level box of known size that an array can hold, while a
+         * locating box is still to come, the input cannot be read by position, and the boxes kept
+         * stay within the buffer limit together. {@code free} and {@code skip} carry nothing by
+         * definition. A box the input ends inside of is kept as far as it goes.
+         */
+        private boolean keeps(IsoBoxContext root, IsoBoxContext parent, IsoBox box)
+        {
+            return root._walk.locatingLeft > 0 && root._walk.seekable == null && parent == root
+                && box.payloadSize > 0 && box.payloadSize <= Integer.MAX_VALUE && box.payloadSize <= _maxBufferedPayload - root._walk.retainedBytes
+                && !box.type.equals("free") && !box.type.equals("skip");
         }
 
         /**
@@ -509,6 +662,8 @@ public final class IsoBoxReaders
         final List<Node> uuidChildren = new ArrayList<Node>(0);
         @Nullable
         Node wildcard;
+        /** This box's index among the locating boxes (see {@link IsoBoxReader#getLocatingPaths}), or -1. */
+        int locating = -1;
 
         Node child(String segment)
         {

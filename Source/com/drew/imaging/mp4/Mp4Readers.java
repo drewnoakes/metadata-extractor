@@ -25,6 +25,7 @@ import com.drew.imaging.isobmff.IsoBoxReader;
 import com.drew.imaging.isobmff.IsoBoxReaders;
 import com.drew.lang.ByteArrayReader;
 import com.drew.lang.ByteTrie;
+import com.drew.lang.Charsets;
 import com.drew.lang.DateUtil;
 import com.drew.lang.Rational;
 import com.drew.lang.SequentialByteArrayReader;
@@ -166,11 +167,7 @@ final class Mp4Readers
             if (type.equals("©xyz")) {
                 int length = payload.getUInt16();
                 payload.skip(2);
-                Matcher matcher = COORDINATES.matcher(payload.getString(length, "UTF-8"));
-                if (matcher.find()) {
-                    directory.setDouble(Mp4Directory.TAG_LATITUDE, Double.parseDouble(matcher.group(1)));
-                    directory.setDouble(Mp4Directory.TAG_LONGITUDE, Double.parseDouble(matcher.group(2)));
-                }
+                readLocation(payload.getString(length, "UTF-8"), directory);
             } else if (type.equals("data")) {
                 IsoBoxContext item = box.parent();
                 if (item.get(FirstValue.class) != null)
@@ -250,9 +247,18 @@ final class Mp4Readers
             @Override
             public void read(@NotNull IsoBoxContext box) throws IOException
             {
-                readSampleDescription(box.payload(), box.get(Mp4MediaDirectory.class));
+                readSampleDescription(box);
             }
         }, SAMPLE_TABLE + "stsd"),
+        on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                readSampleEntryBox(box);
+            }
+        }, SAMPLE_TABLE + "stsd/*/esds", SAMPLE_TABLE + "stsd/*/wave/esds", SAMPLE_TABLE + "stsd/*/btrt",
+           SAMPLE_TABLE + "stsd/*/sinf/frma", SAMPLE_TABLE + "stsd/*/sinf/schm"),
         on(new IsoBoxReaders.Callback()
         {
             @Override
@@ -394,14 +400,30 @@ final class Mp4Readers
         }
     }
 
-    /** Reads the first entry of a sound or video track's {@code stsd}. */
-    private static void readSampleDescription(@NotNull SequentialReader reader, @Nullable Mp4MediaDirectory media) throws IOException
+    /**
+     * Reads the first entry of a track's {@code stsd}: whether it is protected, for any kind of
+     * track, and the fields of a sound or video entry.
+     */
+    private static void readSampleDescription(@NotNull IsoBoxContext box) throws IOException
     {
-        if (!(media instanceof Mp4SoundDirectory) && !(media instanceof Mp4VideoDirectory))
+        Mp4MediaDirectory media = box.get(Mp4MediaDirectory.class);
+        if (media == null)
             return;
+        boolean soundOrVideo = media instanceof Mp4SoundDirectory || media instanceof Mp4VideoDirectory;
+        if (!soundOrVideo && box.box().payloadSize < 16)
+            return;
+        SequentialReader reader = box.payload();
         // ISO/IED 14496-12:2015 pg.33: version and flags, entry count, entry size, format
-        reader.skip(12);
+        reader.skip(4);
+        long entryCount = reader.getUInt32();
+        if (!soundOrVideo && entryCount == 0)
+            return;
+        reader.skip(4);
         String format = reader.getString(4);
+        if (PROTECTED_FORMATS.contains(format))
+            media.setString(Mp4MediaDirectory.TAG_PROTECTION_SCHEME, format);
+        if (!soundOrVideo)
+            return;
         reader.skip(8);
         if (media instanceof Mp4SoundDirectory) {
             // ISO/IED 14496-12:2015 pg.161
@@ -434,6 +456,145 @@ final class Mp4Readers
         media.setDouble(Mp4VideoDirectory.TAG_VERTICAL_RESOLUTION, fixedPoint(verticalResolution));
     }
 
+    /** Sample entry types of protected tracks, whose original format is in {@code sinf/frma}. */
+    private static final List<String> PROTECTED_FORMATS = Arrays.asList("drms", "drmi", "enca", "encv", "enct", "encs");
+
+    /**
+     * The boxes inside the first sound or video sample entry that say more about the stream:
+     * the bitrates of {@code esds} (MPEG-4 audio; QuickTime nests it in {@code wave}) and
+     * {@code btrt}, and for a protected entry the original format in {@code sinf/frma} and the
+     * scheme in {@code sinf/schm}.
+     */
+    private static void readSampleEntryBox(@NotNull IsoBoxContext box) throws IOException
+    {
+        Mp4MediaDirectory media = box.get(Mp4MediaDirectory.class);
+        IsoBoxContext entry = firstSampleEntry(box);
+        if (media == null || entry == null)
+            return;
+        String type = box.box().type;
+        SequentialReader payload = box.payload();
+        if (type.equals("btrt")) {
+            if (!(media instanceof Mp4VideoDirectory))
+                return;
+            payload.skip(4);
+            setBitrates(media, Mp4VideoDirectory.TAG_MAX_BITRATE, Mp4VideoDirectory.TAG_AVERAGE_BITRATE, payload);
+        } else if (type.equals("esds")) {
+            if (media instanceof Mp4SoundDirectory)
+                readDecoderConfiguration(box, media);
+        } else if (type.equals("frma")) {
+            String original = payload.getString(4, Charsets.ISO_8859_1);
+            if (!PROTECTED_FORMATS.contains(entry.box().type))
+                return;
+            if (media instanceof Mp4SoundDirectory) {
+                Mp4Dictionary.setLookup(Mp4SoundDirectory.TAG_AUDIO_FORMAT, original, media);
+                media.setString(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW, original);
+            } else if (media instanceof Mp4VideoDirectory) {
+                Mp4Dictionary.setLookup(Mp4VideoDirectory.TAG_COMPRESSION_TYPE, original, media);
+                media.setString(Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW, original);
+            }
+        } else if (type.equals("schm")) {
+            payload.skip(4);
+            media.setString(Mp4MediaDirectory.TAG_PROTECTION_SCHEME, payload.getString(4, Charsets.ISO_8859_1));
+        }
+    }
+
+    /** The sample entry {@code box} lies in, if it is the first of its {@code stsd}, which is the one the track's tags describe. */
+    @Nullable
+    private static IsoBoxContext firstSampleEntry(@NotNull IsoBoxContext box)
+    {
+        for (IsoBoxContext entry = box.parent(); entry != null; entry = entry.parent()) {
+            IsoBoxContext stsd = entry.parent();
+            if (stsd == null || stsd.parent() == null)
+                return null;
+            if (stsd.box().type.equals("stsd"))
+                return entry.box().offset == stsd.box().payloadOffset + 8 ? entry : null;
+        }
+        return null;
+    }
+
+    private static void setBitrates(@NotNull Mp4MediaDirectory media, int maxTag, int averageTag, @NotNull SequentialReader payload) throws IOException
+    {
+        long maxBitrate = payload.getUInt32();
+        long averageBitrate = payload.getUInt32();
+        if (maxBitrate > 0)
+            media.setLong(maxTag, maxBitrate);
+        if (averageBitrate > 0)
+            media.setLong(averageTag, averageBitrate);
+    }
+
+    /**
+     * ISO/IEC 14496-1: the ES_Descriptor (tag 3) of {@code esds} holds a DecoderConfigDescriptor
+     * (tag 4) with the buffer size and the maximum and average bitrates. A descriptor that does
+     * not fit the one around it, or the box, is reported and gives no bitrates.
+     */
+    private static void readDecoderConfiguration(@NotNull IsoBoxContext box, @NotNull Mp4MediaDirectory sound) throws IOException
+    {
+        long size = box.box().payloadSize;
+        SequentialReader payload = box.payload();
+        payload.skip(4);
+        if (payload.getUInt8() != 0x03)
+            return;
+        long length = descriptorLength(payload);
+        long end = payload.getPosition() + length;
+        if (size != -1 && end > size) {
+            box.addError("ES_Descriptor of " + length + " bytes extends beyond its box");
+            return;
+        }
+        payload.skip(2);
+        int flags = payload.getUInt8();
+        if ((flags & 0x80) != 0)
+            payload.skip(2);
+        if ((flags & 0x40) != 0)
+            payload.skip(payload.getUInt8());
+        if ((flags & 0x20) != 0)
+            payload.skip(2);
+        if (payload.getUInt8() != 0x04)
+            return;
+        length = descriptorLength(payload);
+        if (length < 13 || length > end - payload.getPosition()) {
+            box.addError("DecoderConfigDescriptor of " + length + " bytes does not fit its ES_Descriptor");
+            return;
+        }
+        long configEnd = payload.getPosition() + length;
+        payload.skip(5);
+        long maxBitrate = payload.getUInt32();
+        long averageBitrate = payload.getUInt32();
+        if (!descriptorsFit(box, payload, configEnd, "DecoderConfigDescriptor") || !descriptorsFit(box, payload, end, "ES_Descriptor"))
+            return;
+        if (maxBitrate > 0)
+            sound.setLong(Mp4SoundDirectory.TAG_MAX_BITRATE, maxBitrate);
+        if (averageBitrate > 0)
+            sound.setLong(Mp4SoundDirectory.TAG_AVERAGE_BITRATE, averageBitrate);
+    }
+
+    /** Whether the descriptors from the position of {@code payload} up to {@code end} lie within {@code container}; reports the first that does not. */
+    private static boolean descriptorsFit(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, long end, @NotNull String container) throws IOException
+    {
+        while (payload.getPosition() < end) {
+            int tag = payload.getUInt8();
+            long length = payload.getPosition() < end ? descriptorLength(payload) : 0;
+            if (payload.getPosition() > end || length > end - payload.getPosition()) {
+                box.addError("Descriptor " + tag + " of " + length + " bytes does not fit its " + container);
+                return false;
+            }
+            payload.skip(length);
+        }
+        return true;
+    }
+
+    /** The length of a descriptor: up to four groups of seven bits, each but the last with the top bit set. */
+    private static long descriptorLength(@NotNull SequentialReader payload) throws IOException
+    {
+        long length = 0;
+        for (int i = 0; i < 4; i++) {
+            int group = payload.getUInt8();
+            length = (length << 7) | (group & 0x7F);
+            if ((group & 0x80) == 0)
+                return length;
+        }
+        throw new IOException("Descriptor length does not end after four bytes");
+    }
+
     private static double fixedPoint(long value)
     {
         return ((value & 0xFFFF0000) >> 16) + (value & 0xFFFF) / Math.pow(2, 4);
@@ -463,7 +624,48 @@ final class Mp4Readers
             media.setFloat(Mp4VideoDirectory.TAG_FRAME_RATE, (float) header.timeScale / ((float) header.duration / sampleCount));
     }
 
-    private static final Pattern COORDINATES = Pattern.compile("([+-]\\d+\\.\\d+)([+-]\\d+\\.\\d+)");
+    /** ISO 6709 Annex H: latitude, longitude and an optional altitude, each signed; the string ends with a slash. */
+    private static final Pattern COORDINATES = Pattern.compile("([+-]\\d+(?:[.,]\\d+)?)([+-]\\d+(?:[.,]\\d+)?)([+-]\\d+(?:[.,]\\d+)?)?");
+
+    /**
+     * Sets the latitude, longitude and altitude of an ISO 6709 string such as
+     * {@code +48.8577+002.2950+035.000/}. Latitude and longitude are degrees, degrees and
+     * minutes, or degrees, minutes and seconds, told apart by the digits before the point: two
+     * (three for longitude) for degrees alone, two more for minutes, four more for seconds. The
+     * decimal marker is a point or a comma. A file's first location is kept whole: a later one
+     * replaces none of its values, as it could not take back an altitude it does not have.
+     */
+    static void readLocation(@NotNull String iso6709, @NotNull Mp4Directory directory)
+    {
+        if (directory.containsTag(Mp4Directory.TAG_LATITUDE))
+            return;
+        Matcher matcher = COORDINATES.matcher(iso6709);
+        if (!matcher.find())
+            return;
+        directory.setDouble(Mp4Directory.TAG_LATITUDE, angle(matcher.group(1).replace(',', '.'), 2));
+        directory.setDouble(Mp4Directory.TAG_LONGITUDE, angle(matcher.group(2).replace(',', '.'), 3));
+        if (matcher.group(3) != null)
+            directory.setDouble(Mp4Directory.TAG_ALTITUDE, Double.parseDouble(matcher.group(3).replace(',', '.')));
+    }
+
+    private static double angle(@NotNull String token, int degreeDigits)
+    {
+        int point = token.indexOf('.');
+        String whole = point < 0 ? token.substring(1) : token.substring(1, point);
+        String fraction = point < 0 ? "" : token.substring(point);
+        double value;
+        if (whole.length() == degreeDigits + 2) {
+            value = Integer.parseInt(whole.substring(0, degreeDigits))
+                + Double.parseDouble(whole.substring(degreeDigits) + fraction) / 60;
+        } else if (whole.length() == degreeDigits + 4) {
+            value = Integer.parseInt(whole.substring(0, degreeDigits))
+                + Integer.parseInt(whole.substring(degreeDigits, degreeDigits + 2)) / 60.0
+                + Double.parseDouble(whole.substring(degreeDigits + 2) + fraction) / 3600;
+        } else {
+            value = Double.parseDouble(whole + fraction);
+        }
+        return token.charAt(0) == '-' ? -value : value;
+    }
 
     /** A Windows {@code Xtra} box: properties of the Windows file properties dialog, as UTF-16LE strings. */
     private static void readXtra(@NotNull SequentialReader reader, long length, @NotNull Mp4Directory directory) throws IOException

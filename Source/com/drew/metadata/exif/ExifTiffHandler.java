@@ -698,7 +698,7 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             pushDirectory(SigmaMakernoteDirectory.class);
             TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 10, tiffHeaderOffset);
         } else if ("KDK".equals(firstThreeChars)) {
-            reader.setMotorolaByteOrder(firstSevenChars.equals("KDK INFO"));
+            reader.setMotorolaByteOrder("KDK INFO".equals(firstEightChars));
             KodakMakernoteDirectory directory = new KodakMakernoteDirectory();
             directory.setParent(_currentDirectory);
             _metadata.addDirectory(directory);

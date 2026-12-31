@@ -91,6 +91,9 @@ public class AppleRunTimeMakernoteDescriptor extends TagDescriptor<AppleRunTimeM
             long value = _directory.getLong(AppleRunTimeMakernoteDirectory.CMTimeValue);
             long scale = _directory.getLong(AppleRunTimeMakernoteDirectory.CMTimeScale);
 
+            if (scale == 0)
+                return null;
+
             return String.format("%d seconds", (value / scale));
         } catch (MetadataException ignored) {
             return null;

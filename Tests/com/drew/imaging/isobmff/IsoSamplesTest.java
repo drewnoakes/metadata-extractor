@@ -100,18 +100,26 @@ public class IsoSamplesTest
     }
 
     @Test
-    public void testSamplesBeforeMoovAreReadInASecondPass() throws Exception
+    public void testSamplesBeforeMoovAreKeptUntilMoovIsRead() throws Exception
     {
         Recorder recorder = new Recorder();
         List<String> errors = new ArrayList<String>();
-        byte[] file = file(true);
-        IsoBoxReaders readers = new IsoBoxReaders(PLAIN, Collections.singletonList(IsoSamples.readers(recorder, 100)));
-        IsoBoxContext root = IsoBoxContext.root(new Metadata(), collect(errors));
-        readers.read(new IsoBoxIterator(new ByteArrayInputStream(file)), root);
-        assertTrue(recorder.samples.isEmpty());
-        readers.readRanges(new IsoBoxIterator(new ByteArrayInputStream(file)), root);
+        read(file(true), recorder, errors);
         assertEquals(Arrays.asList("1:0=aa", "1:1=bbb", "1:2=c"), recorder.samples);
-        assertTrue(errors.isEmpty());
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testSamplesBeforeMoovAreReportedWhenNotKept() throws Exception
+    {
+        Recorder recorder = new Recorder();
+        List<String> errors = new ArrayList<String>();
+        // a buffer limit of 0 keeps nothing
+        IsoBoxReaders readers = new IsoBoxReaders(PLAIN, Collections.singletonList(IsoSamples.readers(recorder, 100)), 0);
+        readers.read(new ByteArrayInputStream(file(true)), IsoBoxContext.root(new Metadata(), collect(errors)));
+        assertTrue(recorder.samples.isEmpty());
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("not read"));
     }
 
     @Test
@@ -402,6 +410,235 @@ public class IsoSamplesTest
         assertEquals(Arrays.asList("0:0=aa", "0:1=bbb", "0:2=c"), first.samples);
         assertEquals(first.samples, second.samples);
         assertEquals(Collections.singletonList("4:0@0+1000=su"), text.samples);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    /** Reads the text tracks, with each sample's decoding and presentation time. */
+    private static final class TimeRecorder implements IsoSamples.SampleReader
+    {
+        final List<String> samples = new ArrayList<String>();
+
+        @Override
+        public boolean accepts(@NotNull IsoSamples.Track track)
+        {
+            return "tx3g".equals(track.getFormat());
+        }
+
+        @Override
+        public void readSample(@NotNull IsoBoxContext file, @NotNull IsoSamples.Track track, @NotNull IsoSamples.Sample sample, @NotNull SequentialReader data) throws IOException
+        {
+            samples.add(sample.getTime() + "->" + sample.getPresentationTime() + "=" + data.getString((int) sample.getSize()));
+        }
+    }
+
+    private static byte[] mvhd(int timescale)
+    {
+        return box("mvhd", new byte[4], int32(0), int32(0), int32(timescale), int32(0));
+    }
+
+    @Test
+    public void testPresentationTimeFollowsTheEditList() throws Exception
+    {
+        // an empty edit of 880 movie ticks, then one tick of the media from its start
+        long[] edits = {880, -1, 1, 0};
+        assertEquals(880, IsoSamples.Edits.resolve(edits, 600, 600).presentationTime(0));
+        assertEquals(-1, IsoSamples.Edits.resolve(edits, 600, 600).presentationTime(1));
+        // the movie's time scale differs from the track's: 880 ticks of 1000 a second are 528 of 600
+        assertEquals(528, IsoSamples.Edits.resolve(edits, 600, 1000).presentationTime(0));
+        // an edit starting inside the media advances the samples after it; those before it are not presented
+        IsoSamples.Edits resolved = IsoSamples.Edits.resolve(new long[] {0, 300}, 600, 600);
+        assertEquals(-1, resolved.presentationTime(100));
+        assertEquals(50, resolved.presentationTime(350));
+        // a segment duration of 0 runs to the end
+        resolved = IsoSamples.Edits.resolve(new long[] {100, 0, 0, 100}, 600, 600);
+        assertEquals(99, resolved.presentationTime(99));
+        assertEquals(100 + 5000, resolved.presentationTime(5100));
+        assertEquals(-1, resolved.presentationTime(-1));
+        // an unknown time scale leaves the durations as they are
+        assertEquals(880, IsoSamples.Edits.resolve(edits, 0, 1000).presentationTime(0));
+        assertEquals(880, IsoSamples.Edits.resolve(edits, 600, 0).presentationTime(0));
+    }
+
+    @Test
+    public void testEditBoundariesAreNotRounded() throws Exception
+    {
+        // one movie tick of 1000 a second is 0.6 track ticks of 600: it ends there, and is not taken for "to the end"
+        IsoSamples.Edits resolved = IsoSamples.Edits.resolve(new long[] {1, 0, 5, 100}, 600, 1000);
+        assertEquals(0, resolved.presentationTime(0));
+        assertEquals(-1, resolved.presentationTime(1));
+        assertEquals(0, resolved.presentationTime(100));
+        // five movie ticks are three track ticks
+        assertEquals(2, resolved.presentationTime(102));
+        assertEquals(-1, resolved.presentationTime(103));
+        // an empty edit shorter than a track tick does not end the list
+        assertEquals(0, IsoSamples.Edits.resolve(new long[] {1, -1, 0, 0}, 600, 1000).presentationTime(0));
+        // two empty edits of 3 movie ticks delay by 3.6 track ticks together, not by twice 1.8
+        assertEquals(3, IsoSamples.Edits.resolve(new long[] {3, -1, 3, -1, 0, 0}, 600, 1000).presentationTime(0));
+        // seven movie ticks are 4.2 track ticks: the fifth is still inside
+        resolved = IsoSamples.Edits.resolve(new long[] {7, 0}, 600, 1000);
+        assertEquals(4, resolved.presentationTime(4));
+        assertEquals(-1, resolved.presentationTime(5));
+    }
+
+    @Test
+    public void testTheFirstEditThatHoldsASampleCounts() throws Exception
+    {
+        // the same media twice
+        IsoSamples.Edits resolved = IsoSamples.Edits.resolve(new long[] {100, 0, 100, 0}, 600, 600);
+        assertEquals(50, resolved.presentationTime(50));
+        // the later part of the media first
+        resolved = IsoSamples.Edits.resolve(new long[] {100, 100, 100, 0}, 600, 600);
+        assertEquals(50, resolved.presentationTime(150));
+        assertEquals(150, resolved.presentationTime(50));
+        // edits that overlap in part, and one inside both
+        resolved = IsoSamples.Edits.resolve(new long[] {100, 50, 100, 0, 1000, 20}, 600, 600);
+        assertEquals(120, resolved.presentationTime(20));
+        assertEquals(10, resolved.presentationTime(60));
+        assertEquals(70, resolved.presentationTime(120));
+        assertEquals(200 + 130, resolved.presentationTime(150));
+        assertEquals(200 + 999, resolved.presentationTime(1019));
+        assertEquals(-1, resolved.presentationTime(1020));
+    }
+
+    @Test
+    public void testEditListsWithValuesOutOfRangePresentNothing() throws Exception
+    {
+        // a segment duration that does not fit a signed 64-bit number
+        assertEquals(-1, IsoSamples.Edits.resolve(new long[] {-5, -1, 0, 0}, 600, 600).presentationTime(0));
+        // edits that add up past the largest time
+        assertEquals(-1, IsoSamples.Edits.resolve(new long[] {Long.MAX_VALUE, -1, Long.MAX_VALUE, -1, 0, 0}, 600, 600).presentationTime(0));
+        // a sample whose distance into its edit passes the largest time
+        assertEquals(-1, IsoSamples.Edits.resolve(new long[] {10, -1, 0, 0}, 600, 600).presentationTime(Long.MAX_VALUE));
+        // a time scale that takes the duration past the largest time
+        assertEquals(-1, IsoSamples.Edits.resolve(new long[] {Long.MAX_VALUE / 2, -1, 0, 0}, Integer.MAX_VALUE, 1).presentationTime(0));
+    }
+
+    @Test
+    public void testLargeDurationsAreScaledExactly() throws Exception
+    {
+        // the largest durations keep their value between equal time scales
+        long[] edits = {Long.MAX_VALUE - 1, -1, 0, 0};
+        assertEquals(Long.MAX_VALUE - 1, IsoSamples.Edits.resolve(edits, 600, 600).presentationTime(0));
+        // 2^62 + 1 at three halves of the time scale is 1.5 * 2^62 + 1.5: a double would lose the last digits
+        edits = new long[] {(1L << 62) + 1, -1, 0, 0};
+        assertEquals(3 * (1L << 61) + 1, IsoSamples.Edits.resolve(edits, 3, 2).presentationTime(0));
+        // an edit as long as the largest duration holds the largest time
+        IsoSamples.Edits resolved = IsoSamples.Edits.resolve(new long[] {Long.MAX_VALUE, 10}, 600, 600);
+        assertEquals(Long.MAX_VALUE - 10, resolved.presentationTime(Long.MAX_VALUE));
+    }
+
+    @Test(timeout = 20000)
+    public void testLongEditListsAreResolvedOnce() throws Exception
+    {
+        // short edits spread over the media, then as many that span them all: each of the
+        // latter finds everything taken; then every sample is looked up
+        int count = 1 << 16;
+        long[] edits = new long[count * 2];
+        for (int i = 0; i < count / 2; i++) {
+            edits[i * 2] = 1;
+            edits[i * 2 + 1] = 10L * (count / 2 - i);
+        }
+        for (int i = count / 2; i < count; i++) {
+            edits[i * 2] = 20L * count;
+            edits[i * 2 + 1] = 1;
+        }
+        IsoSamples.Edits resolved = IsoSamples.Edits.resolve(edits, 600, 600);
+        long presented = 0;
+        for (int repeat = 0; repeat < 16; repeat++) {
+            for (int time = 0; time < count; time++) {
+                if (resolved.presentationTime(20L * count + 5 + time) != -1)
+                    presented++;
+            }
+        }
+        assertEquals(0, presented);
+        // the short edit at media time 10 is the last of them, the first spanning edit follows it
+        assertEquals(count / 2 - 1, resolved.presentationTime(10));
+        assertEquals(count / 2 + 10, resolved.presentationTime(11));
+    }
+
+    @Test
+    public void testCompositionTimesPastTheLargestTimeAreNotPresented() throws Exception
+    {
+        byte[] moov = box("moov", textTrak(2, null), box("mvex", box("trex", new byte[4], int32(2), int32(1), int32(10), int32(1), int32(0))));
+        byte[] tfdt = box("tfdt", new byte[] {1, 0, 0, 0}, int64(Long.MAX_VALUE));
+        byte[] probe = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)), tfdt,
+            box("trun", new byte[] {0, 0, 8, 1}, int32(1), int32(0), int32(1))));
+        byte[] fragment = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)), tfdt,
+            box("trun", new byte[] {0, 0, 8, 1}, int32(1), int32(probe.length + 8), int32(1))));
+        TimeRecorder recorder = new TimeRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(join(moov, fragment, box("mdat", ascii("a"))), recorder, errors);
+        assertEquals(Collections.singletonList(Long.MAX_VALUE + "->-1=a"), recorder.samples);
+    }
+
+    @Test
+    public void testSamplesCarryTheirPresentationTime() throws Exception
+    {
+        // the movie at 500 ticks a second, the track at 1000; an empty edit of 150 movie ticks before the media: 300 track ticks
+        byte[] elst = box("elst", new byte[4], int32(2), int32(150), int32(-1), int32(0x10000), int32(0), int32(0), int32(0x10000));
+        byte[] stts = box("stts", new byte[4], int32(1), int32(2), int32(10));
+        // composition offsets of version 1: the first sample is presented 5 ticks after decoding, the second 2 before
+        byte[] ctts = box("ctts", new byte[] {1, 0, 0, 0}, int32(2), int32(1), int32(5), int32(1), int32(-2));
+        byte[] stsc = box("stsc", new byte[4], int32(1), int32(1), int32(2), int32(1));
+        byte[] stsz = box("stsz", new byte[4], int32(0), int32(2), int32(2), int32(3));
+        byte[] probe = box("moov", mvhd(500), textTrak(1, box("edts", elst), stts, ctts, stsc, stsz, stco(0)));
+        byte[] moov = box("moov", mvhd(500), textTrak(1, box("edts", elst), stts, ctts, stsc, stsz, stco(probe.length + 8)));
+        TimeRecorder recorder = new TimeRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(join(moov, box("mdat", ascii("aabbb"))), recorder, errors);
+        assertEquals(Arrays.asList("0->305=aa", "10->308=bbb"), recorder.samples);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testSamplesWithoutEditListOrOffsetsArePresentedAsDecoded() throws Exception
+    {
+        byte[] stts = box("stts", new byte[4], int32(1), int32(2), int32(10));
+        byte[] stsc = box("stsc", new byte[4], int32(1), int32(1), int32(2), int32(1));
+        byte[] stsz = box("stsz", new byte[4], int32(0), int32(2), int32(2), int32(3));
+        // an edit list without entries is no edit list
+        byte[] elst = box("elst", new byte[4], int32(0));
+        byte[] probe = box("moov", mvhd(500), textTrak(1, box("edts", elst), stts, stsc, stsz, stco(0)));
+        byte[] moov = box("moov", mvhd(500), textTrak(1, box("edts", elst), stts, stsc, stsz, stco(probe.length + 8)));
+        TimeRecorder recorder = new TimeRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(join(moov, box("mdat", ascii("aabbb"))), recorder, errors);
+        assertEquals(Arrays.asList("0->0=aa", "10->10=bbb"), recorder.samples);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testSamplesOfTrackRunsCarryTheirPresentationTime() throws Exception
+    {
+        // an edit list of version 1 that starts 4 ticks into the media and runs to the end, as fragmented files have it
+        byte[] elst = box("elst", new byte[] {1, 0, 0, 0}, int32(1), int64(0), int64(4), int32(0x10000));
+        byte[] moov = box("moov", mvhd(1000), textTrak(2, box("edts", elst)),
+            box("mvex", box("trex", new byte[4], int32(2), int32(1), int32(10), int32(1), int32(0))));
+        // a run of version 1 with a data offset and signed composition offsets: 4, -2 and 14
+        byte[] probe = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)),
+            box("trun", new byte[] {1, 0, 8, 1}, int32(3), int32(0), int32(4), int32(-2), int32(14))));
+        byte[] fragment = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)),
+            box("trun", new byte[] {1, 0, 8, 1}, int32(3), int32(probe.length + 8), int32(4), int32(-2), int32(14))));
+        TimeRecorder recorder = new TimeRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(join(moov, fragment, box("mdat", ascii("abc"))), recorder, errors);
+        // composed at 4, 8 and 34: the second lies in the edit too, 4 ticks in
+        assertEquals(Arrays.asList("0->0=a", "10->4=b", "20->30=c"), recorder.samples);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testUnsignedCompositionOffsetsOfVersion0() throws Exception
+    {
+        byte[] moov = box("moov", textTrak(2, null), box("mvex", box("trex", new byte[4], int32(2), int32(1), int32(10), int32(1), int32(0))));
+        byte[] probe = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)),
+            box("trun", new byte[] {0, 0, 8, 1}, int32(1), int32(0), int32(-2))));
+        byte[] fragment = moof(box("traf", box("tfhd", new byte[] {0, 2, 0, 0}, int32(2)),
+            box("trun", new byte[] {0, 0, 8, 1}, int32(1), int32(probe.length + 8), int32(-2))));
+        TimeRecorder recorder = new TimeRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(join(moov, fragment, box("mdat", ascii("a"))), recorder, errors);
+        assertEquals(Collections.singletonList("0->4294967294=a"), recorder.samples);
         assertTrue(errors.toString(), errors.isEmpty());
     }
 

@@ -19,6 +19,8 @@
  */
 package com.drew.imaging.mp3;
 
+import com.drew.lang.SequentialReader;
+import com.drew.lang.StreamReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.file.FileSystemMetadataReader;
@@ -53,8 +55,14 @@ public class Mp3MetadataReader
     @NotNull
     public static Metadata readMetadata(@NotNull InputStream inputStream)
     {
+        return readMetadata(new StreamReader(inputStream));
+    }
+
+    @NotNull
+    public static Metadata readMetadata(@NotNull SequentialReader reader)
+    {
         Metadata metadata = new Metadata();
-        new Mp3Reader().extract(inputStream, metadata);
+        new Mp3Reader().extract(reader, metadata);
         return metadata;
     }
 }
