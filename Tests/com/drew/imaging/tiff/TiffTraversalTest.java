@@ -24,6 +24,7 @@ import com.drew.imaging.ImageMetadataReader;
 import com.drew.lang.ByteArrayReader;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
+import com.drew.metadata.Tag;
 import com.drew.metadata.exif.ExifDirectoryBase;
 import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.exif.ExifImageDirectory;
@@ -533,4 +534,38 @@ public class TiffTraversalTest
         new TiffReader().processTiff(new ByteArrayReader(data.array()), new ExifTiffHandler(metadata, null, 0), 0);
         return metadata;
     }
+
+@Test
+public void testSharedTagValuesAreBoundedByTotalBudget() throws Exception
+{
+    int entries = 2000;
+    int valueSize = 64 * 1024;
+    int ifdOffset = 8;
+    int valueOffset = ifdOffset + 2 + entries * 12 + 4;
+    ByteBuffer data = ByteBuffer.allocate(valueOffset + valueSize)
+        .order(ByteOrder.LITTLE_ENDIAN);
+    data.put((byte)'I').put((byte)'I').putShort((short)42).putInt(ifdOffset);
+    data.putShort((short)entries);
+    for (int i = 0; i < entries; i++) {
+        data.putShort((short)(0xF000 + i)); // private tag IDs
+        data.putShort((short)7);            // UNDEFINED
+        data.putInt(valueSize);
+        data.putInt(valueOffset);           // every entry shares one value
+    }
+    data.putInt(0);
+
+    Metadata metadata = ImageMetadataReader.readMetadata(
+        new ByteArrayInputStream(data.array()));
+
+    long retained = 0;
+    for (Directory directory : metadata.getDirectories())
+        for (Tag tag : directory.getTags()) {
+            Object value = directory.getObject(tag.getTagType());
+            if (value instanceof byte[])
+                retained += ((byte[])value).length;
+        }
+    // Budget is data length + 16 MiB; without it this retains 131,072,000 bytes.
+    assertTrue(retained <= data.capacity() + 16L * 1024 * 1024);
+    assertTrue(metadata.hasErrors());
+}
 }

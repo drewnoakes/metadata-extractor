@@ -158,6 +158,15 @@ public class TiffReader
         final int followerPointerSize = isBigTiff ? 8 : 4;
         final int inlineValueSize = isBigTiff ? 8 : 4;
 
+        // Tag values are copied out of the reader, and many entries may point at the same
+        // bytes, so bounding each value by the data length still allows the copies to use
+        // far more memory than the TIFF data itself. Bound their total size instead, as
+        // IccReader and BplistReader already do for shared tag/object data. The slack
+        // covers values that legitimately overlap (e.g. a profile referenced twice).
+        final long tagByteBudget = (long)reader.getLength() + 16L * 1024 * 1024;
+        long tagBytesCopied = 0;
+        boolean tagBudgetErrorReported = false;
+
         // Keep suspended tag loops and byte-order changes until their child IFDs have finished.
         Deque<IfdState> stack = new ArrayDeque<IfdState>();
         stack.push(new IfdState(ifdOffset));
@@ -326,6 +335,17 @@ public class TiffReader
                         || byteCount > (long)Integer.MAX_VALUE + 1 - tagValueOffset) {
                         handler.error("Illegal number of bytes for TIFF tag data: " + byteCount);
                         continue;
+                    }
+
+                    if (byteCount > inlineValueSize) {
+                        if (byteCount > tagByteBudget - tagBytesCopied) {
+                            if (!tagBudgetErrorReported) {
+                                handler.error("TIFF tag data exceeds total size budget; remaining large tags skipped");
+                                tagBudgetErrorReported = true;
+                            }
+                            continue;
+                        }
+                        tagBytesCopied += byteCount;
                     }
 
                     // Some tags point to one or more additional IFDs to process
