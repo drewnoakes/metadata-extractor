@@ -46,9 +46,6 @@ which can hold per-file state and an error handler of their own.
 another format. `USER_DATA_READER`, which reads location, title, comment and
 `Xtra` values from `udta`, can be left out or replaced.
 
-`Mp4MetadataReader.readMetadata(SequentialReader)` uses the same single-pass box
-walk and buffering as the `InputStream` overload.
-
 The MP4 layout is the standard ISO layout (`IsoStandardLayout`) with QuickTime's
 deviations: a `meta` box in `moov` or `trak` without a FullBox header, its `keys`
 box, and sound descriptions of version 1 and 2. A `meta` box in `moov` or `trak`

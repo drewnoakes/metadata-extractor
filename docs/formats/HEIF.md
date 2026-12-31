@@ -38,10 +38,6 @@ items as not read beyond that. Item data is handed over in input order in each
 of these cases. With `meta` before `mdat`, the usual order, nothing is buffered
 either way.
 
-`HeifMetadataReader.readMetadata(SequentialReader)` uses the same single-pass
-box walk and buffering as the `InputStream` overload. It does not mark or reset
-the supplied reader.
-
 This is not a complete feature inventory. Do not
 infer equivalent item, property, Exif, XMP, thumbnail, or transformation support
 from the shared format name. Compare the same sample bytes and the applicable
