@@ -26,6 +26,8 @@ colour-information boxes.
 Java joins the extents of an item in memory before handing it to its reader. An
 item whose extents add up to more than 64 MiB, or that has an extent with a
 negative or overflowing offset or length, is reported as an error and not read.
+The same holds for a `meta/idat` box of more than 64 MiB, which is taken into
+memory whole.
 
 Java-only behavior: item data (`Exif`, `mime` items) is located by `meta/iloc`
 and read from `mdat` on the way through the file. When `mdat` precedes `meta`,
