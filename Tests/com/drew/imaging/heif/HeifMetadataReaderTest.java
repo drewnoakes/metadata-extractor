@@ -36,6 +36,7 @@ import com.drew.metadata.file.FileSystemDirectory;
 import com.drew.metadata.file.FileTypeDirectory;
 import com.drew.metadata.heif.HeifDirectory;
 import com.drew.metadata.icc.IccDirectory;
+import com.drew.metadata.mp4.Mp4Directory;
 import com.drew.metadata.xmp.XmpDirectory;
 import org.junit.Test;
 
@@ -305,6 +306,45 @@ public class HeifMetadataReaderTest
         XmpDirectory directory = HeifMetadataReader.readMetadata(new ByteArrayInputStream(file)).getFirstDirectoryOfType(XmpDirectory.class);
         assertNotNull(directory);
         assertEquals("Test", directory.getXmpProperties().get("xmp:CreatorTool"));
+    }
+
+    @Test
+    public void testItemLocatedByItsBaseOffsetAlone() throws Exception
+    {
+        byte[] xmp = xmp();
+        int start = itemFile(baseOffsetLocation(0, 0), null, xmp, "").length - xmp.length;
+        byte[] file = itemFile(baseOffsetLocation(start, xmp.length), null, xmp, "");
+        Metadata metadata = HeifMetadataReader.readMetadata(new ByteArrayInputStream(file));
+        assertEquals("Test", metadata.getFirstDirectoryOfType(XmpDirectory.class).getXmpProperties().get("xmp:CreatorTool"));
+        assertTrue(errors(metadata).isEmpty());
+    }
+
+    /** An iloc of version 0 as cavif writes it: no offset field, a 4-byte length and a 4-byte base offset, one item with one extent. */
+    private static byte[] baseOffsetLocation(int baseOffset, int length)
+    {
+        return concat(new byte[] {0, 0, 0, 0, 0x04, 0x40, 0, 1, 0, 1, 0, 0}, int32(baseOffset), new byte[] {0, 1}, int32(length));
+    }
+
+    @Test
+    public void testImageSequenceIsReadWithMp4AndHeifReaders() throws Exception
+    {
+        byte[] xmp = xmp();
+        byte[] mvhd = box("mvhd", concat(new byte[12], int32(600), int32(1200), new byte[80]));
+        byte[] hdlr = box("hdlr", concat(new byte[8], ascii("pict"), new byte[13]));
+        byte[] file = concat(itemFile(1, new int[][] {{0, xmp.length}}, xmp, new byte[0]), box("moov", concat(mvhd, box("trak", box("mdia", hdlr)))));
+
+        List<IsoBoxReader> readers = new ArrayList<IsoBoxReader>(HeifMetadataReader.ALL_READERS);
+        readers.addAll(Mp4MetadataReader.ALL_READERS);
+        readers.add(HeifMetadataReader.itemReaders(HeifMetadataReader.ALL_ITEM_READERS));
+
+        Metadata metadata = new Metadata();
+        IsoBoxContext root = HeifMetadataReader.newRoot(metadata, null);
+        Mp4MetadataReader.prepare(root);
+        Mp4MetadataReader.compile(readers).read(new ByteArrayInputStream(file), root);
+
+        assertEquals("Test", metadata.getFirstDirectoryOfType(XmpDirectory.class).getXmpProperties().get("xmp:CreatorTool"));
+        assertEquals(600, metadata.getFirstDirectoryOfType(Mp4Directory.class).getInt(Mp4Directory.TAG_TIME_SCALE));
+        assertTrue(errors(metadata).isEmpty());
     }
 
     @Test
