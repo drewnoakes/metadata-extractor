@@ -122,7 +122,6 @@ public class RationalTest
         assertEquals(0, new Rational(0, 0).intValue());
         assertEquals(0L, new Rational(0, 0).longValue());
         assertTrue(new Rational(0, 0).isInteger());
-        assertTrue(new Rational(0, 1).equalsExact(new Rational(0, 0).getSimplifiedInstance()));
     }
 
     private static final int[] _primes =
@@ -266,6 +265,19 @@ public class RationalTest
 
         assertEquals(1, s.getNumerator());
         assertEquals(2, s.getDenominator());
+    }
+
+    @Test
+    public void getSimplifiedInstance_ZeroNumerator()
+    {
+        long[] denominators = { 0, 1, 8, -5, Long.MAX_VALUE, Long.MIN_VALUE };
+
+        for (long denominator : denominators) {
+            Rational s = new Rational(0, denominator).getSimplifiedInstance();
+
+            assertEquals("0/" + denominator, 0, s.getNumerator());
+            assertEquals("0/" + denominator, 1, s.getDenominator());
+        }
     }
 
     @Test(timeout = 5000)
