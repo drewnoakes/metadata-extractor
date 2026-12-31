@@ -25,6 +25,7 @@ import com.drew.lang.annotations.NotNull;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 
 /**
  *
@@ -63,18 +64,36 @@ public class StreamReader extends SequentialReader
         return (byte)value;
     }
 
+    /** The largest count {@link #getBytes(int)} allocates without evidence that the data exists. */
+    private static final int TRUSTED_COUNT = 1024 * 1024;
+
+    /**
+     * Reads {@code count} bytes. A count above {@link #TRUSTED_COUNT} that the stream does not
+     * report as available is read into an array that grows as data arrives, so a count taken from
+     * the input that is larger than the input fails at its end instead of being allocated up front.
+     */
     @NotNull
     @Override
     public byte[] getBytes(int count) throws IOException
     {
-        try {
-            byte[] bytes = new byte[count];
-            getBytes(bytes, 0, count);
-            return bytes;
-        } catch (OutOfMemoryError e) {
-            throw new EOFException("End of data reached.");
+        int shift = 0;
+        if (count > TRUSTED_COUNT && count > _stream.available()) {
+            while ((count >> shift) > TRUSTED_COUNT)
+                shift++;
         }
-
+        // Sizes are count >> shift, so the last intermediate array is half the result, not nearly all of it
+        byte[] bytes = new byte[count >> shift];
+        int totalBytesRead = 0;
+        while (totalBytesRead != count) {
+            if (totalBytesRead == bytes.length)
+                bytes = Arrays.copyOf(bytes, count >> --shift);
+            final int bytesRead = _stream.read(bytes, totalBytesRead, bytes.length - totalBytesRead);
+            if (bytesRead == -1)
+                throw new EOFException("End of data reached.");
+            totalBytesRead += bytesRead;
+        }
+        _pos += totalBytesRead;
+        return bytes;
     }
 
     @Override
