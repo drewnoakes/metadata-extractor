@@ -253,6 +253,56 @@ public class IsoBoxReadersTest
     }
 
     @Test
+    public void testAReaderCannotTakeAPayloadAboveTheLimit() throws Exception
+    {
+        List<String> reads = new ArrayList<String>();
+        List<String> errors = new ArrayList<String>();
+        IsoBoxReaders readers = new IsoBoxReaders(PLAIN, Collections.singletonList(recorder(null, reads, "data")), 10);
+        read(readers, join(box("data", new byte[11]), box("data", new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10})), errors);
+        assertEquals(Collections.singletonList("data=1"), reads);
+        assertEquals(errors.toString(), 1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("'data'") && errors.get(0).contains("11 bytes") && errors.get(0).contains("10 bytes"));
+    }
+
+    @Test
+    public void testTheLimitCountsWhatIsLeftOfAPayload() throws Exception
+    {
+        final List<String> reads = new ArrayList<String>();
+        IsoBoxReader reader = IsoBoxReaders.on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                // a reader that streams is not limited, and may take the rest once it fits
+                box.payload().skip(box.box().payloadSize - 2);
+                reads.add(box.box().payloadSize + "=" + box.payloadBytes().length);
+            }
+        }, "data");
+        List<String> errors = new ArrayList<String>();
+        read(new IsoBoxReaders(PLAIN, Collections.singletonList(reader), 2), join(box("data", new byte[100]), box("data", new byte[40000])), errors);
+        assertEquals(Arrays.asList("100=2", "40000=2"), reads);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    @Test
+    public void testAnEofTerminatedPayloadAboveTheLimitIsNotTaken() throws Exception
+    {
+        byte[] file = join(header(0, "data"), new byte[] {4, 5, 6});
+        List<String> withinReads = new ArrayList<String>();
+        List<String> withinErrors = new ArrayList<String>();
+        read(new IsoBoxReaders(PLAIN, Collections.singletonList(recorder(null, withinReads, "data")), 3), file, withinErrors);
+        assertEquals(Collections.singletonList("data=4"), withinReads);
+        assertTrue(withinErrors.toString(), withinErrors.isEmpty());
+
+        List<String> overReads = new ArrayList<String>();
+        List<String> overErrors = new ArrayList<String>();
+        read(new IsoBoxReaders(PLAIN, Collections.singletonList(recorder(null, overReads, "data")), 2), file, overErrors);
+        assertTrue(overReads.toString(), overReads.isEmpty());
+        assertEquals(overErrors.toString(), 1, overErrors.size());
+        assertTrue(overErrors.get(0), overErrors.get(0).contains("2 bytes"));
+    }
+
+    @Test
     public void testBoxesInsideASharedPayloadKeepInputOffsets() throws Exception
     {
         final List<Long> offsets = new ArrayList<Long>();

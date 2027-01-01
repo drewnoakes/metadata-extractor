@@ -20,6 +20,8 @@
 package com.drew.imaging.mp4;
 
 import com.drew.imaging.ImageMetadataReader;
+import com.drew.lang.SequentialByteArrayReader;
+import com.drew.lang.SequentialReader;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.mp4.Mp4Directory;
@@ -65,6 +67,20 @@ public class Mp4MetadataReaderTest
 
         assertNotNull(directory);
         assertFalse(containsError(directory, "Box nesting too deep."));
+        assertEquals(TEST_DURATION, (long)directory.getLong(Mp4Directory.TAG_DURATION));
+        assertEquals(TEST_TIME_SCALE, (long)directory.getLong(Mp4Directory.TAG_TIME_SCALE));
+    }
+
+    @Test
+    public void testReadMetadataFromSequentialReader() throws Exception
+    {
+        SequentialReader reader = new SequentialByteArrayReader(createMovieHeaderBytes());
+        reader.setMotorolaByteOrder(false);
+
+        Mp4Directory directory = Mp4MetadataReader.readMetadata(reader).getFirstDirectoryOfType(Mp4Directory.class);
+
+        assertNotNull(directory);
+        assertFalse(directory.hasErrors());
         assertEquals(TEST_DURATION, (long)directory.getLong(Mp4Directory.TAG_DURATION));
         assertEquals(TEST_TIME_SCALE, (long)directory.getLong(Mp4Directory.TAG_TIME_SCALE));
     }
@@ -194,6 +210,38 @@ public class Mp4MetadataReaderTest
         bytes[offset + 12] = 'i';
 
         return bytes;
+    }
+
+    @Test
+    public void testUuidBoxAboveTheBufferLimitIsReportedAndTheRestIsRead() throws Exception
+    {
+        // The 'uuid' reader takes the whole payload at once; the movie header reads its fields
+        // from the stream.
+        final int uuidLength = 8 + 16 + 200;
+        byte[] movie = createMovieHeaderBytes();
+        byte[] bytes = new byte[uuidLength + movie.length];
+        writeFileType(bytes);
+        writeBoxHeader(bytes, FTYP_LENGTH, uuidLength, "uuid");
+        System.arraycopy(movie, FTYP_LENGTH, bytes, FTYP_LENGTH + uuidLength, movie.length - FTYP_LENGTH);
+
+        Metadata limited = new Metadata();
+        Mp4MetadataReader.compile(Mp4MetadataReader.ALL_READERS).withMaxBufferedPayload(128)
+            .read(new ByteArrayInputStream(bytes), Mp4MetadataReader.newRoot(limited, null));
+
+        Mp4Directory directory = limited.getFirstDirectoryOfType(Mp4Directory.class);
+        assertNotNull(directory);
+        assertEquals(Long.valueOf(TEST_DURATION), directory.getLongObject(Mp4Directory.TAG_DURATION));
+        int errorCount = 0;
+        boolean reported = false;
+        for (Directory each : limited.getDirectories()) {
+            errorCount += each.getErrorCount();
+            reported |= containsError(each, "Error reading box 'uuid': payload of 200 bytes is larger than the 128 bytes that may be read into memory");
+        }
+        assertEquals(1, errorCount);
+        assertTrue(reported);
+
+        Metadata unlimited = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(bytes));
+        assertFalse(unlimited.hasErrors());
     }
 
     private static Mp4Directory readMp4Directory(byte[] bytes) throws Exception

@@ -42,6 +42,19 @@ public class ExifTiffHandlerTest
     }
 
     @Test
+    public void testKodakInfoMakernoteIsBigEndian() throws Exception
+    {
+        assertKodakValues("KDK INFO", ByteOrder.BIG_ENDIAN);
+    }
+
+    @Test
+    public void testOtherKodakMakernotesAreLittleEndian() throws Exception
+    {
+        assertKodakValues("KDK0100\0", ByteOrder.LITTLE_ENDIAN);
+        assertKodakValues("KDK\0\0\0\0\0", ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Test
     public void testReconyxHyperFireParentIsCurrentExifSubIfd() throws Exception
     {
         byte[] note = new byte[130];
@@ -198,6 +211,38 @@ public class ExifTiffHandlerTest
             assertEquals(7 + i, notes.get(i).getInt(tag));
         }
         assertFalse(metadata.hasErrors());
+    }
+
+    private static void assertKodakValues(String signature, ByteOrder byteOrder) throws Exception
+    {
+        ByteBuffer note = ByteBuffer.allocate(116).order(byteOrder);
+        note.put(signature.getBytes(StandardCharsets.US_ASCII));
+        // Values begin after the eight byte signature
+        note.putShort(8 + KodakMakernoteDirectory.TAG_IMAGE_WIDTH, (short)2448);
+        note.putShort(8 + KodakMakernoteDirectory.TAG_YEAR_CREATED, (short)2002);
+        note.putInt(8 + KodakMakernoteDirectory.TAG_EXPOSURE_TIME, 464);
+        note.putShort(8 + KodakMakernoteDirectory.TAG_COLOR_MODE, (short)0x20);
+
+        // The byte order of the containing TIFF data must neither matter nor change
+        for (boolean isMotorolaByteOrder : new boolean[] { true, false }) {
+            Metadata metadata = new Metadata();
+            ExifTiffHandler handler = new ExifTiffHandler(metadata, null, 0);
+            handler.setTiffMarker(42);
+            assertTrue(handler.tryEnterSubIfd(ExifIFD0Directory.TAG_EXIF_SUB_IFD_OFFSET));
+            ByteArrayReader reader = new ByteArrayReader(note.array());
+            reader.setMotorolaByteOrder(isMotorolaByteOrder);
+            assertTrue(handler.customProcessTag(0, new HashSet<Integer>(), 0, reader,
+                ExifSubIFDDirectory.TAG_MAKERNOTE, note.capacity()));
+
+            KodakMakernoteDirectory directory = metadata.getFirstDirectoryOfType(KodakMakernoteDirectory.class);
+            assertNotNull(directory);
+            assertFalse(directory.hasErrors());
+            assertEquals(2448, directory.getInt(KodakMakernoteDirectory.TAG_IMAGE_WIDTH));
+            assertEquals(2002, directory.getInt(KodakMakernoteDirectory.TAG_YEAR_CREATED));
+            assertEquals(464, directory.getLong(KodakMakernoteDirectory.TAG_EXPOSURE_TIME));
+            assertEquals("Saturated Color", directory.getDescription(KodakMakernoteDirectory.TAG_COLOR_MODE));
+            assertEquals(isMotorolaByteOrder, reader.isMotorolaByteOrder());
+        }
     }
 
     private static void setReconyxDate(byte[] note, int offset)

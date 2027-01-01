@@ -537,7 +537,7 @@ final class Mp4Readers
         if (reader.getUInt32() == 0)
             return;
         reader.skip(4);
-        String format = reader.getString(4);
+        String format = reader.getString(4, Charsets.ISO_8859_1);
         if (PROTECTED_FORMATS.contains(format))
             media.setString(Mp4MediaDirectory.TAG_PROTECTION_SCHEME, format);
         if (media instanceof Mp4MetaDirectory || media instanceof Mp4HintDirectory || media instanceof Mp4MusicDirectory)
