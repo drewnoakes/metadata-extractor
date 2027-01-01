@@ -94,7 +94,7 @@ public class TiffReader
             }
         }
 
-        processIfd(handler, reader, new TiffReaderContext(), firstIfdOffset, tiffHeaderOffset, isBigTiff);
+        processIfd(handler, new TiffReaderContext(reader), firstIfdOffset, tiffHeaderOffset, isBigTiff);
     }
 
     /**
@@ -117,39 +117,36 @@ public class TiffReader
      *
      *
      * @param handler the {@link com.drew.imaging.tiff.TiffHandler} that will coordinate processing and accept read values
-     * @param reader the {@link com.drew.lang.RandomAccessReader} from which the data should be read
-     * @param context the state of the current walk, including the visited IFD offsets that prevent endless loops
-     * @param ifdOffset the offset within <code>reader</code> at which the IFD data starts
-     * @param tiffHeaderOffset the offset within <code>reader</code> at which the TIFF header starts
+     * @param context the state of the current walk, including the reader and the visited IFD offsets that prevent endless loops
+     * @param ifdOffset the offset within the context's reader at which the IFD data starts
+     * @param tiffHeaderOffset the offset within the context's reader at which the TIFF header starts
      * @throws IOException an error occurred while accessing the required data
      */
     public static void processIfd(@NotNull final TiffHandler handler,
-                                  @NotNull final RandomAccessReader reader,
                                   @NotNull final TiffReaderContext context,
                                   final int ifdOffset,
                                   final int tiffHeaderOffset) throws IOException
     {
-        processIfd(handler, reader, context, ifdOffset, tiffHeaderOffset, false);
+        processIfd(handler, context, ifdOffset, tiffHeaderOffset, false);
     }
 
     /**
      * Processes classic TIFF or BigTIFF IFDs using depth-first, stack-based traversal.
      *
      * @param handler the handler that coordinates processing and accepts read values
-     * @param reader the reader from which the data should be read
-     * @param context the state of the current walk, including the visited IFD offsets
+     * @param context the state of the current walk, including the reader and the visited IFD offsets
      * @param ifdOffset the offset at which the IFD starts
      * @param tiffHeaderOffset the offset at which the TIFF header starts
      * @param isBigTiff whether to use 8-byte counts and offsets and 20-byte entries
      * @throws IOException an error occurred while accessing the required data
      */
     public static void processIfd(@NotNull final TiffHandler handler,
-                                  @NotNull final RandomAccessReader reader,
                                   @NotNull final TiffReaderContext context,
                                   final int ifdOffset,
                                   final int tiffHeaderOffset,
                                   final boolean isBigTiff) throws IOException
     {
+        final RandomAccessReader reader = context.getReader();
         final int tagCountSize = isBigTiff ? 8 : 2;
         final int entrySize = isBigTiff ? 20 : 12;
         final int followerPointerSize = isBigTiff ? 8 : 4;
@@ -199,8 +196,8 @@ public class TiffReader
 
                 if (state.componentCount != 0) {
                     if (!state.isIfdPointer
-                        && tryClaimValue(handler, context, reader, state.tagId, state.tagValueOffset, state.byteCount, inlineValueSize)
-                        && !handler.customProcessTag(context, state.tagValueOffset, tiffHeaderOffset, reader, state.tagId, state.byteCount))
+                        && tryClaimValue(handler, context, state.tagId, state.tagValueOffset, state.byteCount, inlineValueSize)
+                        && !handler.customProcessTag(context, state.tagValueOffset, tiffHeaderOffset, state.tagId, state.byteCount))
                         processTag(handler, state.tagId, state.tagValueOffset, state.componentCount, state.formatCode, reader);
                     state.componentCount = 0;
                     state.componentIndex = 0;
@@ -341,11 +338,11 @@ public class TiffReader
                         continue;
                     }
 
-                    if (!tryClaimValue(handler, context, reader, tagId, (int) tagValueOffset, (int) byteCount, inlineValueSize))
+                    if (!tryClaimValue(handler, context, tagId, (int) tagValueOffset, (int) byteCount, inlineValueSize))
                         continue;
 
                     // If it wasn't an IFD pointer, allow custom tag processing to occur
-                    if (!handler.customProcessTag(context, (int) tagValueOffset, tiffHeaderOffset, reader, tagId, (int) byteCount)) {
+                    if (!handler.customProcessTag(context, (int) tagValueOffset, tiffHeaderOffset, tagId, (int) byteCount)) {
                         // If no custom processing occurred, process the tag in the standard fashion
                         processTag(handler, tagId, (int) tagValueOffset, (int) componentCount, formatCode, reader);
                     }
@@ -391,7 +388,6 @@ public class TiffReader
      */
     private static boolean tryClaimValue(@NotNull TiffHandler handler,
                                          @NotNull TiffReaderContext context,
-                                         @NotNull RandomAccessReader reader,
                                          int tagId,
                                          int tagValueOffset,
                                          int byteCount,
@@ -399,7 +395,7 @@ public class TiffReader
     {
         if (byteCount <= inlineValueSize)
             return true;
-        int conflictingTagId = context.claimValue(reader, tagValueOffset, byteCount, tagId);
+        int conflictingTagId = context.claimValue(tagValueOffset, byteCount, tagId);
         if (conflictingTagId == TiffReaderContext.CLAIMED)
             return true;
         handler.error(String.format(

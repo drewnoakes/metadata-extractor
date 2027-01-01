@@ -20,7 +20,6 @@
 package com.drew.imaging.tiff;
 
 import com.drew.lang.ByteArrayReader;
-import com.drew.lang.RandomAccessReader;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.exif.ExifDirectoryBase;
@@ -196,7 +195,7 @@ public class TiffReaderTest
         {
             @Override
             public boolean customProcessTag(TiffReaderContext context, int tagOffset,
-                int tiffHeaderOffset, RandomAccessReader reader, int tagId, int byteCount)
+                int tiffHeaderOffset, int tagId, int byteCount)
             {
                 assertEquals(tagsSeen[0]++, tagId);
                 return true;

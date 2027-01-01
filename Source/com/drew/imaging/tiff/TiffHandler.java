@@ -19,7 +19,6 @@
  */
 package com.drew.imaging.tiff;
 
-import com.drew.lang.RandomAccessReader;
 import com.drew.lang.Rational;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
@@ -79,12 +78,12 @@ public interface TiffHandler
     /**
      * Allows the handler to process a tag's value itself, rather than having the {@link TiffReader} decode it.
      * <p>
-     * Handlers should pass {@code context} to any nested {@link TiffReader#processIfd} calls.
+     * Handlers should pass {@code context} to any nested {@link TiffReader#processIfd} calls, and read tag data
+     * through {@link TiffReaderContext#getReader()}.
      *
-     * @param context the state of the current walk
-     * @param tagOffset the offset of the tag's value within {@code reader}
-     * @param tiffHeaderOffset the offset within {@code reader} at which the TIFF header starts
-     * @param reader the reader from which the data should be read
+     * @param context the state of the current walk, including the reader from which the data should be read
+     * @param tagOffset the offset of the tag's value within the context's reader
+     * @param tiffHeaderOffset the offset within the context's reader at which the TIFF header starts
      * @param tagId the tag's identifier
      * @param byteCount the number of bytes in the tag's value
      * @return {@code true} if the handler processed the tag, or {@code false} to have the reader decode it
@@ -92,7 +91,6 @@ public interface TiffHandler
     boolean customProcessTag(@NotNull TiffReaderContext context,
                              int tagOffset,
                              int tiffHeaderOffset,
-                             @NotNull RandomAccessReader reader,
                              int tagId,
                              int byteCount) throws IOException;
 

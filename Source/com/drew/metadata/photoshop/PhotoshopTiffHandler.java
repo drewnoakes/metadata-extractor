@@ -40,10 +40,10 @@ public class PhotoshopTiffHandler extends ExifTiffHandler
     public boolean customProcessTag(final @NotNull TiffReaderContext context,
                                     final int tagOffset,
                                     final int tiffHeaderOffset,
-                                    final @NotNull RandomAccessReader reader,
                                     final int tagId,
                                     final int byteCount) throws IOException
     {
+        final RandomAccessReader reader = context.getReader();
         switch (tagId) {
             case TAG_XMP:
                 new XmpReader().extract(reader.getBytes(tagOffset, byteCount), _metadata, _currentDirectory);
@@ -57,6 +57,6 @@ public class PhotoshopTiffHandler extends ExifTiffHandler
         }
 
 
-        return super.customProcessTag(context, tagOffset, tiffHeaderOffset, reader, tagId, byteCount);
+        return super.customProcessTag(context, tagOffset, tiffHeaderOffset, tagId, byteCount);
     }
 }

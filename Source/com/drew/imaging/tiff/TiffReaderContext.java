@@ -48,6 +48,9 @@ public final class TiffReaderContext
     public static final int CLAIMED = -1;
 
     @NotNull
+    private final RandomAccessReader _reader;
+
+    @NotNull
     private final Set<Integer> _visitedIfdOffsets = new HashSet<Integer>();
 
     /** Claimed value ranges, keyed by absolute start, each value holding {end, tagId}. Ranges are disjoint. */
@@ -63,6 +66,25 @@ public final class TiffReaderContext
     private final Deque<long[]> _openContainers = new ArrayDeque<long[]>();
 
     /**
+     * @param reader the reader from which the walk reads the TIFF data, including any nested IFDs
+     */
+    public TiffReaderContext(@NotNull RandomAccessReader reader)
+    {
+        _reader = reader;
+    }
+
+    /**
+     * Gets the reader from which the walk reads the TIFF data. Its byte order may change during the walk.
+     *
+     * @return the reader
+     */
+    @NotNull
+    public RandomAccessReader getReader()
+    {
+        return _reader;
+    }
+
+    /**
      * Records a visit to the IFD at {@code ifdOffset}, so cyclic or repeated directory pointers are not followed again.
      *
      * @param ifdOffset the offset of the IFD within the reader
@@ -76,18 +98,17 @@ public final class TiffReaderContext
     /**
      * Claims the bytes of an out-of-line tag value, unless they overlap a value already claimed or a closed container.
      *
-     * @param reader the reader holding the value, used to convert {@code offset} to an absolute position
-     * @param offset the offset of the value within {@code reader}
+     * @param offset the offset of the value within the reader
      * @param length the number of bytes in the value
      * @param tagId the tag whose value this is, reported if a later value overlaps it
      * @return {@link #CLAIMED} if the range is now claimed, otherwise the ID of the tag whose value or container
      *         it overlaps
      */
-    public int claimValue(@NotNull RandomAccessReader reader, int offset, int length, int tagId)
+    public int claimValue(int offset, int length, int tagId)
     {
         if (length <= 0)
             return CLAIMED;
-        long start = reader.toUnshiftedOffset(offset);
+        long start = _reader.toUnshiftedOffset(offset);
         long end = start + length;
 
         // Report the enclosing container in preference to a value inside it.
@@ -106,14 +127,13 @@ public final class TiffReaderContext
      * Values inside it may be claimed until the matching {@link #exitContainer()}, after which its whole range
      * is claimed.
      *
-     * @param reader the reader holding the container
-     * @param offset the offset of the container within {@code reader}
+     * @param offset the offset of the container within the reader
      * @param length the number of bytes in the container
      * @param tagId the tag whose value is the container
      */
-    public void enterContainer(@NotNull RandomAccessReader reader, int offset, int length, int tagId)
+    public void enterContainer(int offset, int length, int tagId)
     {
-        long start = reader.toUnshiftedOffset(offset);
+        long start = _reader.toUnshiftedOffset(offset);
         long end = start + Math.max(0, length);
         long[] value = _values.get(start);
         if (value != null && value[0] == end)
