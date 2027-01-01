@@ -8,6 +8,7 @@
  */
 package com.drew.metadata.exif;
 
+import com.drew.imaging.tiff.TiffReaderContext;
 import com.drew.lang.ByteArrayReader;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
@@ -26,7 +27,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 
 import static org.junit.Assert.*;
@@ -89,7 +89,7 @@ public class ExifTiffHandlerTest
         assertTrue(handler.tryEnterSubIfd(ExifIFD0Directory.TAG_EXIF_SUB_IFD_OFFSET));
         byte[] note = "KDK INFO".getBytes(StandardCharsets.US_ASCII);
 
-        assertTrue(handler.customProcessTag(0, new HashSet<Integer>(), 0, new ByteArrayReader(note),
+        assertTrue(handler.customProcessTag(new TiffReaderContext(), 0, 0, new ByteArrayReader(note),
             ExifSubIFDDirectory.TAG_MAKERNOTE, note.length));
 
         ExifIFD0Directory root = metadata.getFirstDirectoryOfType(ExifIFD0Directory.class);
@@ -115,7 +115,7 @@ public class ExifTiffHandlerTest
             ExifTiffHandler handler = new ExifTiffHandler(metadata, null, 0);
             handler.setTiffMarker(0x55);
             byte[] jpeg = jpegMetadata(i, false);
-            assertTrue(handler.customProcessTag(0, new HashSet<Integer>(), 0, new ByteArrayReader(jpeg),
+            assertTrue(handler.customProcessTag(new TiffReaderContext(), 0, 0, new ByteArrayReader(jpeg),
                 PanasonicRawIFD0Directory.TagJpgFromRaw, jpeg.length));
         }
 
@@ -153,7 +153,7 @@ public class ExifTiffHandlerTest
         ExifTiffHandler handler = new ExifTiffHandler(metadata, null, 0);
         handler.setTiffMarker(0x55);
         byte[] bytes = jpegMetadata(0, true);
-        assertTrue(handler.customProcessTag(0, new HashSet<Integer>(), 0, new ByteArrayReader(bytes),
+        assertTrue(handler.customProcessTag(new TiffReaderContext(), 0, 0, new ByteArrayReader(bytes),
             PanasonicRawIFD0Directory.TagJpgFromRaw, bytes.length));
 
         PanasonicRawIFD0Directory root = metadata.getFirstDirectoryOfType(PanasonicRawIFD0Directory.class);
@@ -193,7 +193,7 @@ public class ExifTiffHandlerTest
             // A non-zero data offset also guards against reading the maker-note signature at offset zero.
             byte[] buffer = new byte[5 + note.length];
             System.arraycopy(note, 0, buffer, 5, note.length);
-            assertTrue(handler.customProcessTag(5, new HashSet<Integer>(), 0, new ByteArrayReader(buffer),
+            assertTrue(handler.customProcessTag(new TiffReaderContext(), 5, 0, new ByteArrayReader(buffer),
                 ExifSubIFDDirectory.TAG_MAKERNOTE, note.length));
         }
 
@@ -231,7 +231,7 @@ public class ExifTiffHandlerTest
             assertTrue(handler.tryEnterSubIfd(ExifIFD0Directory.TAG_EXIF_SUB_IFD_OFFSET));
             ByteArrayReader reader = new ByteArrayReader(note.array());
             reader.setMotorolaByteOrder(isMotorolaByteOrder);
-            assertTrue(handler.customProcessTag(0, new HashSet<Integer>(), 0, reader,
+            assertTrue(handler.customProcessTag(new TiffReaderContext(), 0, 0, reader,
                 ExifSubIFDDirectory.TAG_MAKERNOTE, note.capacity()));
 
             KodakMakernoteDirectory directory = metadata.getFirstDirectoryOfType(KodakMakernoteDirectory.class);

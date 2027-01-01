@@ -27,7 +27,6 @@ import com.drew.lang.annotations.Nullable;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.HashSet;
 import java.util.Set;
 
 /**
@@ -96,8 +95,7 @@ public class TiffReader
             }
         }
 
-        Set<Integer> processedIfdOffsets = new HashSet<Integer>();
-        processIfd(handler, reader, processedIfdOffsets, firstIfdOffset, tiffHeaderOffset, isBigTiff);
+        processIfd(handler, reader, new TiffReaderContext(), firstIfdOffset, tiffHeaderOffset, isBigTiff);
     }
 
     /**
@@ -121,18 +119,49 @@ public class TiffReader
      *
      * @param handler the {@link com.drew.imaging.tiff.TiffHandler} that will coordinate processing and accept read values
      * @param reader the {@link com.drew.lang.RandomAccessReader} from which the data should be read
-     * @param processedIfdOffsets the set of visited IFD offsets, to avoid revisiting the same IFD in an endless loop
+     * @param context the state of the current walk, including the visited IFD offsets that prevent endless loops
      * @param ifdOffset the offset within <code>reader</code> at which the IFD data starts
      * @param tiffHeaderOffset the offset within <code>reader</code> at which the TIFF header starts
      * @throws IOException an error occurred while accessing the required data
      */
     public static void processIfd(@NotNull final TiffHandler handler,
                                   @NotNull final RandomAccessReader reader,
+                                  @NotNull final TiffReaderContext context,
+                                  final int ifdOffset,
+                                  final int tiffHeaderOffset) throws IOException
+    {
+        processIfd(handler, reader, context, ifdOffset, tiffHeaderOffset, false);
+    }
+
+    /**
+     * Processes a classic (non-BigTIFF) TIFF IFD.
+     *
+     * @deprecated Use {@link #processIfd(TiffHandler, RandomAccessReader, TiffReaderContext, int, int)} instead.
+     */
+    @Deprecated
+    public static void processIfd(@NotNull final TiffHandler handler,
+                                  @NotNull final RandomAccessReader reader,
                                   @NotNull final Set<Integer> processedIfdOffsets,
                                   final int ifdOffset,
                                   final int tiffHeaderOffset) throws IOException
     {
-        processIfd(handler, reader, processedIfdOffsets, ifdOffset, tiffHeaderOffset, false);
+        processIfd(handler, reader, new TiffReaderContext(processedIfdOffsets), ifdOffset, tiffHeaderOffset, false);
+    }
+
+    /**
+     * Processes classic TIFF or BigTIFF IFDs.
+     *
+     * @deprecated Use {@link #processIfd(TiffHandler, RandomAccessReader, TiffReaderContext, int, int, boolean)} instead.
+     */
+    @Deprecated
+    public static void processIfd(@NotNull final TiffHandler handler,
+                                  @NotNull final RandomAccessReader reader,
+                                  @NotNull final Set<Integer> processedIfdOffsets,
+                                  final int ifdOffset,
+                                  final int tiffHeaderOffset,
+                                  final boolean isBigTiff) throws IOException
+    {
+        processIfd(handler, reader, new TiffReaderContext(processedIfdOffsets), ifdOffset, tiffHeaderOffset, isBigTiff);
     }
 
     /**
@@ -140,7 +169,7 @@ public class TiffReader
      *
      * @param handler the handler that coordinates processing and accepts read values
      * @param reader the reader from which the data should be read
-     * @param processedIfdOffsets the visited IFD offsets
+     * @param context the state of the current walk, including the visited IFD offsets
      * @param ifdOffset the offset at which the IFD starts
      * @param tiffHeaderOffset the offset at which the TIFF header starts
      * @param isBigTiff whether to use 8-byte counts and offsets and 20-byte entries
@@ -148,7 +177,7 @@ public class TiffReader
      */
     public static void processIfd(@NotNull final TiffHandler handler,
                                   @NotNull final RandomAccessReader reader,
-                                  @NotNull final Set<Integer> processedIfdOffsets,
+                                  @NotNull final TiffReaderContext context,
                                   final int ifdOffset,
                                   final int tiffHeaderOffset,
                                   final boolean isBigTiff) throws IOException
@@ -201,7 +230,7 @@ public class TiffReader
                 }
 
                 if (state.componentCount != 0) {
-                    if (!state.isIfdPointer && !handler.customProcessTag(state.tagValueOffset, processedIfdOffsets, tiffHeaderOffset, reader, state.tagId, state.byteCount))
+                    if (!state.isIfdPointer && !handler.customProcessTag(context, state.tagValueOffset, tiffHeaderOffset, reader, state.tagId, state.byteCount))
                         processTag(handler, state.tagId, state.tagValueOffset, state.componentCount, state.formatCode, reader);
                     state.componentCount = 0;
                     state.componentIndex = 0;
@@ -210,14 +239,12 @@ public class TiffReader
 
                 if (!state.initialized) {
                     state.initialized = true;
-                    // check for directories we've already visited to avoid stack overflows when recursive/cyclic directory structures exist
-                    if (processedIfdOffsets.contains(Integer.valueOf(state.ifdOffset))) {
+                    // check for directories we've already visited to avoid stack overflows when recursive/cyclic directory structures exist,
+                    // remembering this one so that we don't visit it again later
+                    if (!context.tryVisitIfd(state.ifdOffset)) {
                         state.finished = true;
                         continue;
                     }
-
-                    // remember that we've visited this directory so that we don't visit it again later
-                    processedIfdOffsets.add(state.ifdOffset);
 
                     if (state.ifdOffset >= reader.getLength() || state.ifdOffset < 0) {
                         handler.error("Ignored IFD marked to start outside data segment");
@@ -345,7 +372,7 @@ public class TiffReader
                     }
 
                     // If it wasn't an IFD pointer, allow custom tag processing to occur
-                    if (!handler.customProcessTag((int) tagValueOffset, processedIfdOffsets, tiffHeaderOffset, reader, tagId, (int) byteCount)) {
+                    if (!handler.customProcessTag(context, (int) tagValueOffset, tiffHeaderOffset, reader, tagId, (int) byteCount)) {
                         // If no custom processing occurred, process the tag in the standard fashion
                         processTag(handler, tagId, (int) tagValueOffset, (int) componentCount, formatCode, reader);
                     }

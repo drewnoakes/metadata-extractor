@@ -31,6 +31,7 @@ import org.junit.Test;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.HashSet;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
@@ -179,6 +180,23 @@ public class TiffReaderTest
     }
 
     @Test
+    @SuppressWarnings("deprecation")
+    public void testDeprecatedProcessIfdOverloadSharesVisitedOffsets() throws Exception
+    {
+        ByteBuffer data = ByteBuffer.allocate(14).order(ByteOrder.LITTLE_ENDIAN);
+        data.position(8);
+        data.putShort((short)0).putInt(0);
+        ExifTiffHandler handler = new ExifTiffHandler(new Metadata(), null, 0);
+        handler.setTiffMarker(42);
+        Set<Integer> visited = new HashSet<Integer>();
+
+        TiffReader.processIfd(handler, new ByteArrayReader(data.array()), visited, 8, 0);
+
+        assertTrue(visited.contains(8));
+        assertFalse(new TiffReaderContext(visited).tryVisitIfd(8));
+    }
+
+    @Test
     public void testBigTiffIfdWith65536Entries() throws Exception
     {
         final int count = 65536;
@@ -193,7 +211,7 @@ public class TiffReaderTest
         ExifTiffHandler handler = new ExifTiffHandler(metadata, null, 0)
         {
             @Override
-            public boolean customProcessTag(int tagOffset, Set<Integer> processedIfdOffsets,
+            public boolean customProcessTag(TiffReaderContext context, int tagOffset,
                 int tiffHeaderOffset, RandomAccessReader reader, int tagId, int byteCount)
             {
                 assertEquals(tagsSeen[0]++, tagId);
