@@ -19,10 +19,15 @@
  */
 package com.drew.imaging.tiff;
 
+import com.drew.lang.RandomAccessReader;
 import com.drew.lang.annotations.NotNull;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * State shared by one walk of TIFF data by {@link TiffReader}, including the nested IFDs that handlers
@@ -30,11 +35,32 @@ import java.util.Set;
  * <p>
  * {@link TiffReader#processTiff} creates one context per walk. Pass the same instance to nested
  * {@link TiffReader#processIfd} calls so the whole walk shares its state.
+ * <p>
+ * The context records the byte range of every out-of-line tag value read during the walk. Two values may
+ * not share any byte, so each byte of the data is read as a value at most once, however many IFD entries
+ * point at it. A tag whose value is itself a structure the walk descends into, such as a makernote, is a
+ * <em>container</em>: while it is open, values inside it may be read, but once it closes its whole range
+ * is claimed and later values may not overlap it.
  */
 public final class TiffReaderContext
 {
+    /** Returned by {@link #claimValue} when the range was free and is now claimed. */
+    public static final int CLAIMED = -1;
+
     @NotNull
     private final Set<Integer> _visitedIfdOffsets = new HashSet<Integer>();
+
+    /** Claimed value ranges, keyed by absolute start, each value holding {end, tagId}. Ranges are disjoint. */
+    @NotNull
+    private final TreeMap<Long, long[]> _values = new TreeMap<Long, long[]>();
+
+    /** Ranges of closed containers, keyed by absolute start, each value holding {end, tagId}. Ranges are disjoint. */
+    @NotNull
+    private final TreeMap<Long, long[]> _closedContainers = new TreeMap<Long, long[]>();
+
+    /** Containers currently being processed, innermost first, each holding {start, end, tagId}. */
+    @NotNull
+    private final Deque<long[]> _openContainers = new ArrayDeque<long[]>();
 
     /**
      * Records a visit to the IFD at {@code ifdOffset}, so cyclic or repeated directory pointers are not followed again.
@@ -45,5 +71,89 @@ public final class TiffReaderContext
     public boolean tryVisitIfd(int ifdOffset)
     {
         return _visitedIfdOffsets.add(ifdOffset);
+    }
+
+    /**
+     * Claims the bytes of an out-of-line tag value, unless they overlap a value already claimed or a closed container.
+     *
+     * @param reader the reader holding the value, used to convert {@code offset} to an absolute position
+     * @param offset the offset of the value within {@code reader}
+     * @param length the number of bytes in the value
+     * @param tagId the tag whose value this is, reported if a later value overlaps it
+     * @return {@link #CLAIMED} if the range is now claimed, otherwise the ID of the tag whose value or container
+     *         it overlaps
+     */
+    public int claimValue(@NotNull RandomAccessReader reader, int offset, int length, int tagId)
+    {
+        if (length <= 0)
+            return CLAIMED;
+        long start = reader.toUnshiftedOffset(offset);
+        long end = start + length;
+
+        // Report the enclosing container in preference to a value inside it.
+        long[] conflict = findOverlap(_closedContainers, start, end);
+        if (conflict == null)
+            conflict = findOverlap(_values, start, end);
+        if (conflict != null)
+            return (int)conflict[1];
+
+        _values.put(start, new long[] { end, tagId });
+        return CLAIMED;
+    }
+
+    /**
+     * Marks a value claimed by {@link #claimValue} as a container, whose contents the walk is about to read.
+     * Values inside it may be claimed until the matching {@link #exitContainer()}, after which its whole range
+     * is claimed.
+     *
+     * @param reader the reader holding the container
+     * @param offset the offset of the container within {@code reader}
+     * @param length the number of bytes in the container
+     * @param tagId the tag whose value is the container
+     */
+    public void enterContainer(@NotNull RandomAccessReader reader, int offset, int length, int tagId)
+    {
+        long start = reader.toUnshiftedOffset(offset);
+        long end = start + Math.max(0, length);
+        long[] value = _values.get(start);
+        if (value != null && value[0] == end)
+            _values.remove(start);
+        _openContainers.push(new long[] { start, end, tagId });
+    }
+
+    /** Closes the innermost container opened by {@link #enterContainer}, claiming its whole range. */
+    public void exitContainer()
+    {
+        long[] container = _openContainers.pop();
+        long start = container[0];
+        long end = container[1];
+        if (end <= start)
+            return;
+
+        // Closed containers may overlap containers nested in them, so merge into one disjoint range.
+        Map.Entry<Long, long[]> entry;
+        while ((entry = firstOverlap(_closedContainers, start, end)) != null) {
+            _closedContainers.remove(entry.getKey());
+            start = Math.min(start, entry.getKey());
+            end = Math.max(end, entry.getValue()[0]);
+        }
+        _closedContainers.put(start, new long[] { end, container[2] });
+    }
+
+    private static long[] findOverlap(@NotNull TreeMap<Long, long[]> ranges, long start, long end)
+    {
+        Map.Entry<Long, long[]> entry = firstOverlap(ranges, start, end);
+        return entry == null ? null : entry.getValue();
+    }
+
+    private static Map.Entry<Long, long[]> firstOverlap(@NotNull TreeMap<Long, long[]> ranges, long start, long end)
+    {
+        Map.Entry<Long, long[]> before = ranges.floorEntry(start);
+        if (before != null && before.getValue()[0] > start)
+            return before;
+        Map.Entry<Long, long[]> after = ranges.higherEntry(start);
+        if (after != null && after.getKey() < end)
+            return after;
+        return null;
     }
 }

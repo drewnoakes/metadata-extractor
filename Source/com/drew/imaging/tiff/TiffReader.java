@@ -198,7 +198,9 @@ public class TiffReader
                 }
 
                 if (state.componentCount != 0) {
-                    if (!state.isIfdPointer && !handler.customProcessTag(context, state.tagValueOffset, tiffHeaderOffset, reader, state.tagId, state.byteCount))
+                    if (!state.isIfdPointer
+                        && tryClaimValue(handler, context, reader, state.tagId, state.tagValueOffset, state.byteCount, inlineValueSize)
+                        && !handler.customProcessTag(context, state.tagValueOffset, tiffHeaderOffset, reader, state.tagId, state.byteCount))
                         processTag(handler, state.tagId, state.tagValueOffset, state.componentCount, state.formatCode, reader);
                     state.componentCount = 0;
                     state.componentIndex = 0;
@@ -339,6 +341,9 @@ public class TiffReader
                         continue;
                     }
 
+                    if (!tryClaimValue(handler, context, reader, tagId, (int) tagValueOffset, (int) byteCount, inlineValueSize))
+                        continue;
+
                     // If it wasn't an IFD pointer, allow custom tag processing to occur
                     if (!handler.customProcessTag(context, (int) tagValueOffset, tiffHeaderOffset, reader, tagId, (int) byteCount)) {
                         // If no custom processing occurred, process the tag in the standard fashion
@@ -378,6 +383,29 @@ public class TiffReader
             while (!stack.isEmpty())
                 endIfd(handler, reader, stack);
         }
+    }
+
+    /**
+     * Claims an out-of-line value's bytes for the walk, so that no byte is read as a value more than once.
+     * Reports an error and returns {@code false} if the value overlaps one already read.
+     */
+    private static boolean tryClaimValue(@NotNull TiffHandler handler,
+                                         @NotNull TiffReaderContext context,
+                                         @NotNull RandomAccessReader reader,
+                                         int tagId,
+                                         int tagValueOffset,
+                                         int byteCount,
+                                         int inlineValueSize)
+    {
+        if (byteCount <= inlineValueSize)
+            return true;
+        int conflictingTagId = context.claimValue(reader, tagValueOffset, byteCount, tagId);
+        if (conflictingTagId == TiffReaderContext.CLAIMED)
+            return true;
+        handler.error(String.format(
+            "Ignored tag 0x%04X: its value (%d bytes at offset %d) overlaps data already read for tag 0x%04X",
+            tagId, byteCount, tagValueOffset, conflictingTagId));
+        return false;
     }
 
     private static void endIfd(@NotNull TiffHandler handler, @NotNull RandomAccessReader reader, @NotNull Deque<IfdState> stack)

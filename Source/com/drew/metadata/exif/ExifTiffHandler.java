@@ -386,7 +386,13 @@ public class ExifTiffHandler extends DirectoryTiffHandler
 
         // Custom processing for the Makernote tag
         if (tagId == ExifSubIFDDirectory.TAG_MAKERNOTE && _currentDirectory instanceof ExifSubIFDDirectory) {
-            return processMakernote(context, tagOffset, tiffHeaderOffset, reader);
+            // The makernote's own values are read within its range, so it is a container rather than a single value.
+            context.enterContainer(reader, tagOffset, byteCount, tagId);
+            try {
+                return processMakernote(context, tagOffset, tiffHeaderOffset, reader);
+            } finally {
+                context.exitContainer();
+            }
         }
 
         // Custom processing for embedded IPTC data
@@ -445,35 +451,35 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             switch (tagId) {
                 case OlympusMakernoteDirectory.TAG_EQUIPMENT:
                     pushDirectory(OlympusEquipmentMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, context, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, reader, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_CAMERA_SETTINGS:
                     pushDirectory(OlympusCameraSettingsMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, context, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, reader, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_RAW_DEVELOPMENT:
                     pushDirectory(OlympusRawDevelopmentMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, context, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, reader, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_RAW_DEVELOPMENT_2:
                     pushDirectory(OlympusRawDevelopment2MakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, context, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, reader, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_IMAGE_PROCESSING:
                     pushDirectory(OlympusImageProcessingMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, context, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, reader, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_FOCUS_INFO:
                     pushDirectory(OlympusFocusInfoMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, context, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, reader, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_RAW_INFO:
                     pushDirectory(OlympusRawInfoMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, context, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, reader, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_MAIN_INFO:
                     pushDirectory(OlympusMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, context, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, reader, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
             }
         }
@@ -555,6 +561,22 @@ public class ExifTiffHandler extends DirectoryTiffHandler
         }
 
         return false;
+    }
+
+    /** Processes an IFD stored within a tag's value, treating the value as a container for the IFD's own values. */
+    private void processEmbeddedIfd(final @NotNull TiffReaderContext context,
+                                    final @NotNull RandomAccessReader reader,
+                                    final int tagId,
+                                    final int tagOffset,
+                                    final int byteCount,
+                                    final int tiffHeaderOffset) throws IOException
+    {
+        context.enterContainer(reader, tagOffset, byteCount, tagId);
+        try {
+            TiffReader.processIfd(this, reader, context, tagOffset, tiffHeaderOffset);
+        } finally {
+            context.exitContainer();
+        }
     }
 
     private static void processBinary(@NotNull final Directory directory, final int tagValueOffset, @NotNull final RandomAccessReader reader, final int byteCount, final Boolean isSigned, final int arrayLength) throws IOException
