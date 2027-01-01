@@ -135,6 +135,55 @@ public class ExifSubIFDDescriptorTest
     }
 
     @Test
+    public void testUnicodeComment_LeadingSpace()
+    {
+        ExifSubIFDDirectory directory = new ExifSubIFDDirectory();
+        directory.setByteArray(TAG_USER_COMMENT, new byte[] {
+            'U', 'N', 'I', 'C', 'O', 'D', 'E', 0, 0, ' ', 0, 'A', 0, 'B'
+        });
+        assertEquals("AB", directory.getDescription(TAG_USER_COMMENT));
+        directory.setByteArray(TAG_USER_COMMENT, new byte[] {
+            'U', 'N', 'I', 'C', 'O', 'D', 'E', 0, 0, 'A', 0, 'B'
+        });
+        assertEquals("AB", directory.getDescription(TAG_USER_COMMENT));
+    }
+
+    @Test
+    public void testUnicodeComment_FirstByteIsPartOfCharacter()
+    {
+        ExifSubIFDDirectory directory = new ExifSubIFDDirectory();
+        // The low byte of U+0120 in little-endian order looks like a space.
+        directory.setByteArray(TAG_USER_COMMENT, new byte[] {
+            'U', 'N', 'I', 'C', 'O', 'D', 'E', 0, 0x20, 1, 'a', 0
+        });
+        assertEquals("\u0120a", directory.getDescription(TAG_USER_COMMENT));
+    }
+
+    @Test
+    public void testUnicodeComment_ByteOrderMark()
+    {
+        ExifSubIFDDirectory directory = new ExifSubIFDDirectory();
+        directory.setByteArray(TAG_USER_COMMENT, new byte[] {
+            'U', 'N', 'I', 'C', 'O', 'D', 'E', 0, (byte)0xfe, (byte)0xff, 0x4e, 0x2d
+        });
+        assertEquals("\u4e2d", directory.getDescription(TAG_USER_COMMENT));
+        directory.setByteArray(TAG_USER_COMMENT, new byte[] {
+            'U', 'N', 'I', 'C', 'O', 'D', 'E', 0, (byte)0xff, (byte)0xfe, 0x2d, 0x4e
+        });
+        assertEquals("\u4e2d", directory.getDescription(TAG_USER_COMMENT));
+    }
+
+    @Test
+    public void testUnicodeComment_UnpaddedEncodingName()
+    {
+        ExifSubIFDDirectory directory = new ExifSubIFDDirectory();
+        directory.setByteArray(TAG_USER_COMMENT, new byte[] {
+            'U', 'N', 'I', 'C', 'O', 'D', 'E', 'A', 0, 'B', 0
+        });
+        assertEquals("AB", directory.getDescription(TAG_USER_COMMENT));
+    }
+
+    @Test
     public void testUnicodeComment_ActualBytes() throws Exception
     {
         byte[] commentBytes = new byte[] { 85, 78, 73, 67, 79, 68, 69, 0, 84, 0, 104, 0, 105, 0, 115, 0, 32, 0, 109, 0, 97, 0, 114, 0, 109, 0, 111, 0, 116, 0, 32, 0, 105, 0, 115, 0, 32, 0, 103, 0, 101, 0, 116, 0, 116, 0, 105, 0, 110, 0, 103, 0, 32, 0, 99, 0, 108, 0, 111, 0, 115, 0, 101, 0, 46, 0, 46, 0, 46, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0, 32, 0 };
