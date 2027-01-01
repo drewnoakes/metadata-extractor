@@ -64,7 +64,7 @@ public class SeekingSequentialReaderTest
     public void testReadPastTheEndFailsBeforeAllocating() throws Exception
     {
         SeekingSequentialReader reader = reader(new byte[] {1, 2, 3});
-        for (int count : new int[] {4, Integer.MAX_VALUE, -1}) {
+        for (int count : new int[] {4, Integer.MAX_VALUE}) {
             try {
                 reader.getBytes(count);
                 fail("Expected an EOFException for " + count);
@@ -72,5 +72,29 @@ public class SeekingSequentialReaderTest
                 assertEquals(0, reader.getPosition());
             }
         }
+    }
+
+    @Test
+    public void testInvalidReadArgumentsDoNotAdvancePosition() throws Exception
+    {
+        SeekingSequentialReader reader = reader(new byte[] {1, 2, 3});
+        try {
+            reader.getBytes(-1);
+            fail("Expected IllegalArgumentException");
+        } catch (IllegalArgumentException expected) {}
+        for (int[] range : new int[][] {{-1, 1}, {0, -1}}) {
+            try {
+                reader.getBytes(new byte[2], range[0], range[1]);
+                fail("Expected IllegalArgumentException");
+            } catch (IllegalArgumentException expected) {}
+        }
+        for (int[] range : new int[][] {{1, 2}, {Integer.MAX_VALUE, 1}, {0, Integer.MAX_VALUE}, {3, 0}}) {
+            try {
+                reader.getBytes(new byte[2], range[0], range[1]);
+                fail("Expected IndexOutOfBoundsException");
+            } catch (IndexOutOfBoundsException expected) {}
+        }
+        assertEquals(0, reader.getPosition());
+        assertEquals(1, reader.getByte());
     }
 }

@@ -440,6 +440,55 @@ public abstract class SequentialAccessTestBase
     }
 
     @Test
+    public void testGetBytesUsesIndependentSourcePositionAndDestinationOffset() throws IOException
+    {
+        SequentialReader reader = createReader(new byte[]{1, 2, 3});
+        reader.skip(1);
+        byte[] destination = new byte[8];
+        reader.getBytes(destination, 5, 2);
+        assertArrayEquals(new byte[]{0, 0, 0, 0, 0, 2, 3, 0}, destination);
+
+        try {
+            reader.getBytes(destination, 0, 1);
+            fail("Expected EOF at the source position");
+        } catch (EOFException ignored) {}
+    }
+
+    @Test
+    public void testGetBytesRejectsInvalidDestinationRangeBeforeReading() throws IOException
+    {
+        SequentialReader reader = createReader(new byte[]{1});
+        byte[] destination = new byte[2];
+        for (int[] range : new int[][]{{1, 2}, {3, 0}, {Integer.MAX_VALUE, 1}}) {
+            try {
+                reader.getBytes(destination, range[0], range[1]);
+                fail("Expected invalid destination range to be rejected");
+            } catch (IndexOutOfBoundsException ignored) {}
+        }
+        assertEquals(0, reader.getPosition());
+        assertArrayEquals(new byte[2], destination);
+        assertEquals(1, reader.getByte());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testGetBytesWithNegativeCountThrows() throws IOException
+    {
+        createReader(new byte[1]).getBytes(-1);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testGetBytesWithNegativeOffsetThrows() throws IOException
+    {
+        createReader(new byte[1]).getBytes(new byte[1], -1, 1);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testGetBytesWithNegativeCountInOverloadThrows() throws IOException
+    {
+        createReader(new byte[1]).getBytes(new byte[1], 0, -1);
+    }
+
+    @Test
     public void testGetInt8EOF() throws Exception
     {
         createReader(new byte[1]).getInt8();

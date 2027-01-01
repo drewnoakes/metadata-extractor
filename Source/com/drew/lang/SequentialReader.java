@@ -52,8 +52,11 @@ public abstract class SequentialReader
     /**
      * Returns the required number of bytes from the sequence.
      *
-     * @param count The number of bytes to be returned
+     * @param count The number of bytes to be returned, which must be non-negative
      * @return The requested bytes
+     * @throws EOFException if the sequence ends before all requested bytes are read
+     * @throws IOException if another error occurs while reading
+     * @throws IllegalArgumentException if {@code count} is negative
      */
     @NotNull
     public abstract byte[] getBytes(int count) throws IOException;
@@ -61,10 +64,30 @@ public abstract class SequentialReader
     /**
      * Retrieves bytes, writing them into a caller-provided buffer.
      * @param buffer The array to write bytes to.
-     * @param offset The starting position within buffer to write to.
-     * @param count The number of bytes to be written.
+     * @param offset The non-negative starting position within the buffer.
+     * @param count The non-negative number of bytes to write, which must fit in the buffer
+     *              starting at {@code offset}.
+     * @throws EOFException if the sequence ends before all requested bytes are read
+     * @throws IOException if another error occurs while reading
+     * @throws IllegalArgumentException if {@code offset} or {@code count} is negative
+     * @throws IndexOutOfBoundsException if the destination range exceeds the buffer
      */
     public abstract void getBytes(@NotNull byte[] buffer, int offset, int count) throws IOException;
+
+    protected static void validateCount(int count)
+    {
+        if (count < 0)
+            throw new IllegalArgumentException("Requested byte count must not be negative");
+    }
+
+    protected static void validateBufferRange(int length, int offset, int count)
+    {
+        validateCount(count);
+        if (offset < 0)
+            throw new IllegalArgumentException("Buffer offset must not be negative");
+        if (offset > length - count)
+            throw new ArrayIndexOutOfBoundsException("Requested range exceeds destination buffer");
+    }
 
     /**
      * Reads up to {@code count} bytes into {@code buffer}, fewer only where the input ends.

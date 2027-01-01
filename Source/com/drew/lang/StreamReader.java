@@ -25,6 +25,7 @@ import com.drew.lang.annotations.NotNull;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 
 /**
  *
@@ -32,11 +33,17 @@ import java.io.InputStream;
  */
 public class StreamReader extends SequentialReader
 {
+    private static final int MAX_INITIAL_ALLOCATION = 64 * 1024;
+
     @NotNull
     private final InputStream _stream;
 
     private long _pos;
 
+    /**
+     * For bulk reads, the position advances after each successful stream read, including
+     * when a later read ends or throws before an exact request is satisfied.
+     */
     @Override
     public long getPosition()
     {
@@ -67,14 +74,24 @@ public class StreamReader extends SequentialReader
     @Override
     public byte[] getBytes(int count) throws IOException
     {
-        try {
+        validateCount(count);
+        if (count <= MAX_INITIAL_ALLOCATION) {
             byte[] bytes = new byte[count];
             getBytes(bytes, 0, count);
             return bytes;
-        } catch (OutOfMemoryError e) {
-            throw new EOFException("End of data reached.");
         }
 
+        // The requested length may come from the input. Grow only after filling the current buffer.
+        byte[] bytes = new byte[MAX_INITIAL_ALLOCATION];
+        int filled = 0;
+        while (true) {
+            getBytes(bytes, filled, bytes.length - filled);
+            filled = bytes.length;
+            if (filled == count)
+                break;
+            bytes = Arrays.copyOf(bytes, (int)Math.min((long)filled * 2, count));
+        }
+        return bytes;
     }
 
     @Override
@@ -86,24 +103,18 @@ public class StreamReader extends SequentialReader
             if (bytesRead == -1)
                 break;
             totalBytesRead += bytesRead;
+            _pos += bytesRead;
+            assert(totalBytesRead <= count);
         }
-        _pos += totalBytesRead;
         return totalBytesRead;
     }
 
     @Override
     public void getBytes(@NotNull byte[] buffer, int offset, int count) throws IOException
     {
-        int totalBytesRead = 0;
-        while (totalBytesRead != count)
-        {
-            final int bytesRead = _stream.read(buffer, offset + totalBytesRead, count - totalBytesRead);
-            if (bytesRead == -1)
-                throw new EOFException("End of data reached.");
-            totalBytesRead += bytesRead;
-            assert(totalBytesRead <= count);
-        }
-        _pos += totalBytesRead;
+        validateBufferRange(buffer.length, offset, count);
+        if (getBytesUpTo(buffer, offset, count) != count)
+            throw new EOFException("End of data reached.");
     }
 
     @Override
