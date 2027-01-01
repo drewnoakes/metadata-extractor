@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata;
@@ -26,6 +25,9 @@ import com.drew.lang.annotations.Nullable;
 import java.nio.charset.Charset;
 
 /**
+ * Holds raw text bytes, including any NUL terminators and later strings.
+ * Text conversion decodes the bytes before looking for the first NUL character.
+ *
  * @author Drew Noakes https://drewnoakes.com
  */
 public final class StringValue
@@ -62,10 +64,12 @@ public final class StringValue
 
     public String toString(@Nullable Charset charset)
     {
-        if (charset != null) {
-            return new String(_bytes, charset);
-        }
+        return firstString(charset == null ? new String(_bytes) : new String(_bytes, charset));
+    }
 
-        return new String(_bytes);
+    static String firstString(String text)
+    {
+        int nul = text.indexOf('\0');
+        return nul < 0 ? text : text.substring(0, nul);
     }
 }

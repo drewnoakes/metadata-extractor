@@ -1,0 +1,173 @@
+# ISO base media / MP4
+
+MP4 uses a hierarchy of boxes. Boxes share a size/type header; their remaining
+layout depends on the box type. A box may contain data or child boxes. Metadata
+interpretation can depend on the enclosing handler, so a matching four-character
+code alone is not enough to identify a payload's meaning.
+
+## Implementation mapping
+
+- Java: `Source/com/drew/imaging/mp4/Mp4MetadataReader.java` reads boxes with box
+  readers registered by path, on the shared box iterator and box readers in
+  `Source/com/drew/imaging/isobmff/`. Directories are in
+  `Source/com/drew/metadata/mp4/`. The registered paths choose which boxes and
+  containers are read; the handler type of a track controls media parsing.
+  `Mp4MetadataReader.readMetadata(IsoInput)` takes a stream, a file, or a
+  `RandomAccessReader`; `ImageMetadataReader.readMetadata(File)` reads MP4 as a
+  file. Sample data that `IsoSamples` asks for from an `mdat` before `moov` is
+  read by position from a file, each sample up to
+  `IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD` (64 MiB), and from a stream only
+  while the top-level boxes before `moov` fit that limit together. Either way
+  the samples are handed over in input order, also when `moov` lies between
+  two `mdat` boxes, and a reader that stops the walk gets no further samples. A
+  file that ends inside a box is read like a stream that does: what the box
+  holds up to there is read, and the end is reported. That also holds for a box
+  kept in memory, which gives the samples it holds.
+- .NET: MP4 metadata is read by
+  `MetadataExtractor/Formats/QuickTime/QuickTimeMetadataReader.cs`.
+  `MetadataExtractor/Formats/Iso14496/` contains box infrastructure used by the
+  HEIF reader. It is not a separate equivalent of Java's MP4 metadata package.
+
+This is an intentional implementation-layout difference, not evidence that a
+particular metadata feature is missing. Supported tags, media properties, box
+boundary handling, and resource limits must be compared individually.
+No exhaustive MP4 feature-parity check is implied by this documentation migration.
+
+## Java implementation
+
+The MP4 reader is a set of box readers registered by path (`ftyp`, `moov/mvhd`,
+`moov/trak/tkhd`, `moov/trak/mdia/hdlr`, `moov/trak/mdia/minf/stbl/stsd`, ...),
+published as `Mp4MetadataReader.ALL_READERS`; callers can pass them together with
+readers of their own to `Mp4MetadataReader.readMetadata(InputStream, Iterable)`,
+or compile them once with `Mp4MetadataReader.compile` and read each file with
+`IsoBoxReaders.read` from a file context made by `Mp4MetadataReader.newRoot`,
+which can hold per-file state and an error handler of their own.
+`Mp4MetadataReader.prepare` adds the MP4 directory to a file context made for
+another format. `USER_DATA_READER`, which reads location, title, comment and
+`Xtra` values from `udta`, can be left out or replaced.
+
+The MP4 layout is the standard ISO layout (`IsoStandardLayout`) with QuickTime's
+deviations: a `meta` box in `moov` or `trak` without a FullBox header, its `keys`
+box, and sound descriptions of version 1 and 2. A `meta` box in `moov` or `trak`
+is found in both forms, so the layout looks at its first four bytes: version and
+flags of a FullBox are 0, the size of a first child box is not. The walk descends only into
+containers on the way to a registered path and skips everything else unread. A
+box is read where its path says it is: an `hdlr` or `minf` box outside
+`moov/trak/mdia` does not start a media directory. A box with several readers is
+read into memory once, up to 64 MiB by default
+(`IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD`);
+`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. The
+limit also holds for a reader that takes a payload whole
+(`IsoBoxContext.payloadBytes`), as the `uuid` reader does: a larger box is
+reported and not read. A reader that streams (`IsoBoxContext.payload`) reads a
+payload of any size. A walk
+reports at most 100 problems per file (`IsoBoxContext.MAX_ERRORS`); one notice
+then says that the rest are dropped.
+[Canon CR3](CR3.md) describes the limits and end-of-input behavior of the shared
+box iterator.
+
+File-level values are stored in `Mp4Directory`. Each track whose `hdlr` handler
+type is `soun`, `vide`, `hint`, `text` or `meta` gets one media directory of the
+matching type (`Mp4SoundDirectory`, `Mp4VideoDirectory`, `Mp4HintDirectory`,
+`Mp4TextDirectory`, `Mp4MetaDirectory`); tracks of other handler types get none.
+Media header values are kept per track, so a track without `mdhd` does not take
+the values of the track before it. Each `uuid` box at the top level, in `moov` or
+in `trak` gets one `Mp4UuidBoxDirectory`.
+
+The boxes inside the first sample entry of a sound or video track are read for
+what they say about the stream. A sound track gets its maximum and average
+bitrate from the `esds` decoder configuration (also when QuickTime nests it in
+`wave`), a video track from `btrt`; a bitrate of 0 is left out. The lengths of
+the ES_Descriptor, of its DecoderConfigDescriptor and of the descriptors that
+follow in either are checked against the box and against each other. An `esds`
+with a descriptor that does not fit, with a length that does not end after four
+bytes, or that ends before its fields is reported and gives no bitrates.
+A protected entry (`enca`, `encv`, `enct`, `encs`, `drms`, `drmi`) of any kind
+of track is its own protection scheme
+(`Mp4MediaDirectory.TAG_PROTECTION_SCHEME`). In a sound or video entry
+`sinf/schm` names the scheme, such as `cenc` or `cbcs`, and the original format
+from `sinf/frma` replaces the entry type in the format tags. A protected text or
+system entry is not entered: where its boxes start depends on the original
+format, which is only known from inside them. Further sample entries of a track
+are not read.
+
+The raw format tags (`Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW`,
+`Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW`) and the protection scheme hold the
+four bytes of their code as four characters (ISO-8859-1). Their description is
+the code itself when it is printable ASCII, and the hex of its bytes otherwise,
+such as `0x00000000` for an entry type of four zero bytes.
+
+The location in `udta/©xyz` is an ISO 6709 string. Its latitude and longitude
+are read in all three forms, degrees (`+48.8577`), degrees and minutes
+(`+4851.462`), and degrees, minutes and seconds (`+485127.72`), told apart by
+the number of digits before the decimal marker, a point or a comma, and stored
+in degrees. When the string has a third coordinate, `Mp4Directory.TAG_ALTITUDE`
+holds it. When a file has several such boxes, the first with coordinates gives
+all three values and the others are not read.
+
+## Java UUID payloads
+
+Java dispatches recognized UUID-box payloads to its Exif, IPTC, Photoshop
+image resource, and XMP readers.
+
+## Java directory relationships
+
+Media directories and `Mp4UuidBoxDirectory` instances identify the file's
+`Mp4Directory` as their parent, when the file context has one. Decoded Exif, IPTC,
+Photoshop and XMP payloads inside a UUID retain that UUID directory as their
+parent, preserving any deeper relationships. Separate extractions and sibling
+tracks do not acquire parents from one another.
+
+These links provide logical file-level grouping beneath an aggregate MP4
+directory, not an exact box-containment tree or a directory for every ISO box.
+They do not imply that .NET exposes the same directory types.
+
+## Track samples (Java only)
+
+`Source/com/drew/imaging/isobmff/IsoSamples.java` locates the samples of the
+tracks a sample reader accepts, from the sample tables (`stsc`, `stsz`/`stz2`,
+`stco`/`co64`, `stts`, `ctts`) and from the track runs of fragmented files. .NET
+has no equivalent yet.
+
+Each sample carries its decoding time and its presentation time, both in the
+track's time scale. The presentation time is the decoding time plus the
+composition offset (`ctts`, or the offset in a track run), with the track's edit
+list (`edts/elst`) applied: an empty edit at the start delays the samples, an
+edit that starts inside the media advances them, and a sample that no edit
+presents has the presentation time -1. Segment durations are converted from the
+movie's time scale (`mvhd`) to the track's exactly: an edit holds the media
+times that lie less than its duration after its media time, and its samples
+follow the summed durations of the edits before it, rounded down once. When
+several edits hold a sample, the first in the list presents it. The list is
+resolved once per track, so a sample finds its edit without walking the list. A
+composition or presentation time that does not fit a signed 64-bit number is
+-1 as well.
+
+`Track.getSampleEntry()` gives a sample reader the track's first sample
+description after its size, type and any 64-bit extended size, for what the
+format keeps there and the samples need, such as the NAL length size in `avcC`
+or the keys of a `mebx` entry. A zero-size entry is tolerated up to the end of
+`stsd`, never past it. At most 64 KiB are kept, and only for a track a sample
+reader accepts. Sample readers must treat the returned array as read-only.
+
+Known limits:
+
+- A track is identified by the format of its first sample description. The
+  sample description index of `stsc`, `tfhd` and `trex` is not read, so samples
+  that select another description of the track are handed over like the rest.
+- The media rate of an edit is not applied.
+- Composition offsets of version 0 are read as unsigned, as ISO/IEC 14496-12
+  defines them.
+- An edit list is read up to the same number of entries as the samples of a
+  track.
+- The number of samples read per track is capped by the caller; a capped track
+  is reported as an error.
+
+## References
+
+- ISO/IEC 14496-12:2015, as cited by the original Java package documentation:
+  [historical download](http://standards.iso.org/ittf/PubliclyAvailableStandards/c068960_ISO_IEC_14496-12_2015.zip)
+  and [publicly available standards index](https://standards.iso.org/ittf/PubliclyAvailableStandards/index.html).
+  Check which edition applies to the feature under investigation.
+- [QuickTime media data structures](https://developer.apple.com/library/archive/documentation/QuickTime/QTFF/QTFFChap3/qtff3.html)
+  provide related background, not a replacement for MP4's specification.

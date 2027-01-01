@@ -49,13 +49,13 @@ jobs:
 
       - name: Validate release without publishing
         if: github.event_name == 'workflow_dispatch' && inputs.dry_run
-        run: mvn --batch-mode --settings .github/maven-settings.xml clean verify -Drevision=${{ steps.version.outputs.version }}
+        run: mvn --batch-mode --settings .github/maven-settings.xml --activate-profiles sign clean verify -Drevision=${{ steps.version.outputs.version }}
         env:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
 
       - name: Publish to Maven Central
         if: github.event_name == 'release' || !inputs.dry_run
-        run: mvn --batch-mode --settings .github/maven-settings.xml clean deploy -Drevision=${{ steps.version.outputs.version }}
+        run: mvn --batch-mode --settings .github/maven-settings.xml --activate-profiles sign clean deploy -Drevision=${{ steps.version.outputs.version }}
         env:
           MAVEN_USERNAME: ${{ secrets.OSSRH_USERNAME }}
           MAVEN_PASSWORD: ${{ secrets.OSSRH_TOKEN }}

@@ -18,6 +18,10 @@ repository in `pom.xml`. Credentials are explicitly restricted to the Sonatype
 staging and snapshot origins, rather than reusing Maven's built-in `central`
 download repository ID.
 
+GPG signing is configured in the `sign` Maven profile, which the workflow
+enables with `--activate-profiles sign`. Ordinary builds such as
+`mvn install` don't sign artifacts and don't need GPG installed.
+
 ## One-Time Setup
 
 These steps only need to be done once (or when credentials expire/rotate).
@@ -212,8 +216,7 @@ tag or create another GitHub Release.
 - Verify `GPG_PRIVATE_KEY` contains the complete armored key
   (including `-----BEGIN PGP PRIVATE KEY BLOCK-----` and `-----END PGP PRIVATE KEY BLOCK-----`)
 - Verify `GPG_PASSPHRASE` is correct
-- If signing still fails in CI, try upgrading `maven-gpg-plugin` from `1.6` to `3.2.7` in `pom.xml` —
-  newer versions handle CI environments (non-interactive GPG agent) more reliably
+- Verify both Maven commands in `release.yml` pass `--activate-profiles sign`; signing is only configured in that profile
 
 ### Staging rules failure
 

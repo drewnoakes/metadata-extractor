@@ -15,12 +15,12 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.exif.makernotes;
 
 import com.drew.imaging.PhotographicConversions;
+import com.drew.lang.Charsets;
 import com.drew.lang.Rational;
 import com.drew.lang.DateUtil;
 import com.drew.lang.annotations.NotNull;
@@ -813,10 +813,7 @@ public class OlympusMakernoteDescriptor extends TagDescriptor<OlympusMakernoteDi
     @Nullable
     public String getCameraIdDescription()
     {
-        byte[] bytes = _directory.getByteArray(TAG_CAMERA_ID);
-        if (bytes == null)
-            return null;
-        return new String(bytes);
+        return _directory.getString(TAG_CAMERA_ID, Charsets.UTF_8.name());
     }
 
     @Nullable

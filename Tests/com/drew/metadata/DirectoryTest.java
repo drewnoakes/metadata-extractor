@@ -15,19 +15,21 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata;
 
+import com.drew.lang.Charsets;
 import com.drew.lang.Rational;
 import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.exif.ExifSubIFDDirectory;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.nio.charset.Charset;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
+import java.util.Locale;
 import java.util.TimeZone;
 
 import static org.junit.Assert.*;
@@ -77,6 +79,47 @@ public class DirectoryTest
         assertEquals(new Rational(value, 1), _directory.getRational(tagType));
         assertArrayEquals(new int[]{value}, _directory.getIntArray(tagType));
         assertArrayEquals(new byte[]{(byte)value}, _directory.getByteArray(tagType));
+    }
+
+    @Test
+    public void testStringValueDecodesBeforeLookingForNul() throws Exception
+    {
+        for (Charset charset : new Charset[] { Charsets.UTF_16LE, Charsets.UTF_16BE }) {
+            byte[] bytes = "42\0other".getBytes(charset);
+            StringValue value = new StringValue(bytes, charset);
+            _directory.setStringValue(321, value);
+
+            assertEquals("42", value.toString());
+            assertEquals("42", value.toString(charset));
+            assertEquals("42", _directory.getString(321, charset.name()));
+            assertEquals(42, _directory.getInt(321));
+            assertEquals(42L, _directory.getLong(321));
+            assertEquals(42.0, _directory.getDouble(321), 0);
+            assertEquals("42", new StringValue("42".getBytes(charset), charset).toString());
+        }
+    }
+
+    @Test
+    public void testPlainStringNumericConversionUsesTextBeforeFirstNul() throws Exception
+    {
+        _directory.setString(321, "42\0other");
+        assertEquals(42, _directory.getInt(321));
+        assertEquals(42L, _directory.getLong(321));
+        assertEquals(42.0, _directory.getDouble(321), 0);
+        assertEquals(42.0f, _directory.getFloat(321), 0);
+
+        _directory.setString(322, "A\0B");
+        assertEquals('A', _directory.getInt(322));
+        assertEquals('A', _directory.getLong(322));
+    }
+
+    @Test
+    public void testStringValueIntegerFallbackUsesOriginalBytesBeforeFirstZero() throws Exception
+    {
+        _directory.setStringValue(321, new StringValue(new byte[] { (byte)0xE9, 0, 'B' }, Charsets.ISO_8859_1));
+
+        assertEquals(0xE9, _directory.getInt(321));
+        assertEquals(0xE9L, _directory.getLong(321));
     }
 
     @Test public void testSetAndGetIntArray() throws Exception
@@ -195,6 +238,39 @@ public class DirectoryTest
             assertEquals(gc.getTime(), _directory.getDate(13, null));
 
         } finally {
+            TimeZone.setDefault(defaultTimeZone);
+        }
+    }
+
+    @Test
+    public void testGetDateIgnoresDefaultLocale() throws Exception
+    {
+        TimeZone defaultTimeZone = TimeZone.getDefault();
+        Locale defaultFormatLocale = Locale.getDefault(Locale.Category.FORMAT);
+
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT"));
+
+            GregorianCalendar gc = new GregorianCalendar();
+            gc.setTimeInMillis(0);
+            gc.set(2002, GregorianCalendar.JANUARY, 30, 23, 59, 59);
+
+            _directory.setString(1, "2002:01:30 23:59:59");
+
+            // Thai and Japanese locales default to a non-Gregorian calendar, which reads 2002 as an era year
+            Locale[] locales = {
+                Locale.US,
+                new Locale("th", "TH"),
+                Locale.forLanguageTag("ja-JP-u-ca-japanese"),
+                Locale.forLanguageTag("hi-IN-u-nu-deva") };
+
+            for (Locale locale : locales) {
+                Locale.setDefault(Locale.Category.FORMAT, locale);
+                assertEquals(locale.toString(), gc.getTime(), _directory.getDate(1, null));
+            }
+
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, defaultFormatLocale);
             TimeZone.setDefault(defaultTimeZone);
         }
     }

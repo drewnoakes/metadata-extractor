@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.mp4.media;
@@ -27,5 +26,17 @@ public class Mp4SoundDescriptor extends TagDescriptor<Mp4SoundDirectory>
     public Mp4SoundDescriptor(Mp4SoundDirectory directory)
     {
         super(directory);
+    }
+
+    @Override
+    public String getDescription(int tagType)
+    {
+        switch (tagType) {
+            case Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW:
+            case Mp4MediaDirectory.TAG_PROTECTION_SCHEME:
+                return Mp4MediaDirectory.describeCode(_directory.getString(tagType));
+            default:
+                return super.getDescription(tagType);
+        }
     }
 }

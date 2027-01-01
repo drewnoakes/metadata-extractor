@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 
@@ -34,10 +33,6 @@ import java.util.Arrays;
  */
 public class StreamReader extends SequentialReader
 {
-    /**
-     * The largest buffer allocated up front by {@link #getBytes(int)}. Larger requests grow the
-     * buffer only as data is actually read from the stream.
-     */
     private static final int MAX_INITIAL_ALLOCATION = 64 * 1024;
 
     @NotNull
@@ -45,6 +40,10 @@ public class StreamReader extends SequentialReader
 
     private long _pos;
 
+    /**
+     * For bulk reads, the position advances after each successful stream read, including
+     * when a later read ends or throws before an exact request is satisfied.
+     */
     @Override
     public long getPosition()
     {
@@ -76,47 +75,46 @@ public class StreamReader extends SequentialReader
     public byte[] getBytes(int count) throws IOException
     {
         validateCount(count);
-
         if (count <= MAX_INITIAL_ALLOCATION) {
             byte[] bytes = new byte[count];
             getBytes(bytes, 0, count);
             return bytes;
         }
 
-        // The requested count often comes from the data being parsed, and a stream's length is
-        // unknown up front. Rather than allocating the full count before any data is read, grow
-        // the buffer as bytes actually arrive, so memory use is bounded by the size of the input.
+        // The requested length may come from the input. Grow only after filling the current buffer.
         byte[] bytes = new byte[MAX_INITIAL_ALLOCATION];
-        int totalBytesRead = 0;
-        while (totalBytesRead != count)
-        {
-            if (totalBytesRead == bytes.length)
-                bytes = Arrays.copyOf(bytes, (int)Math.min((long)bytes.length * 2, count));
-
-            final int bytesRead = _stream.read(bytes, totalBytesRead, bytes.length - totalBytesRead);
-            if (bytesRead == -1)
-                throw new EOFException("End of data reached.");
-            totalBytesRead += bytesRead;
+        int filled = 0;
+        while (true) {
+            getBytes(bytes, filled, bytes.length - filled);
+            filled = bytes.length;
+            if (filled == count)
+                break;
+            bytes = Arrays.copyOf(bytes, (int)Math.min((long)filled * 2, count));
         }
-        _pos += totalBytesRead;
         return bytes;
+    }
+
+    @Override
+    public int getBytesUpTo(@NotNull byte[] buffer, int offset, int count) throws IOException
+    {
+        int totalBytesRead = 0;
+        while (totalBytesRead != count) {
+            final int bytesRead = _stream.read(buffer, offset + totalBytesRead, count - totalBytesRead);
+            if (bytesRead == -1)
+                break;
+            totalBytesRead += bytesRead;
+            _pos += bytesRead;
+            assert(totalBytesRead <= count);
+        }
+        return totalBytesRead;
     }
 
     @Override
     public void getBytes(@NotNull byte[] buffer, int offset, int count) throws IOException
     {
-        validateCount(count);
-
-        int totalBytesRead = 0;
-        while (totalBytesRead != count)
-        {
-            final int bytesRead = _stream.read(buffer, offset + totalBytesRead, count - totalBytesRead);
-            if (bytesRead == -1)
-                throw new EOFException("End of data reached.");
-            totalBytesRead += bytesRead;
-            assert(totalBytesRead <= count);
-        }
-        _pos += totalBytesRead;
+        validateBufferRange(buffer.length, offset, count);
+        if (getBytesUpTo(buffer, offset, count) != count)
+            throw new EOFException("End of data reached.");
     }
 
     @Override

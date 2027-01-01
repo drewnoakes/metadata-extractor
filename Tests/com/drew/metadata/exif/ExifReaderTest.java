@@ -15,21 +15,23 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.exif;
 
 import com.drew.imaging.jpeg.JpegSegmentType;
 import com.drew.lang.ByteArrayReader;
+import com.drew.lang.Charsets;
 import com.drew.lang.Rational;
 import com.drew.lang.annotations.NotNull;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
+import com.drew.metadata.exif.makernotes.OlympusMakernoteDirectory;
 import com.drew.tools.FileUtil;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 
 import static org.junit.Assert.*;
@@ -56,6 +58,65 @@ public class ExifReaderTest
         T directory = processBytes(filePath).getFirstDirectoryOfType(directoryClass);
         assertNotNull(directory);
         return directory;
+    }
+
+    @Test
+    public void testTiffAsciiRetainsAllCountedBytes() throws Exception
+    {
+        String[] fields = { "42\0other\0", "A\0other\0", "\0other\0", "12345" };
+        String[] texts = { "42", "A", "", "12345" };
+        int[] numbers = { 42, 65, 0, 12345 };
+        for (int i = 0; i < fields.length; i++) {
+            byte[] bytes = fields[i].getBytes(Charsets.ASCII);
+            byte[] header = {
+                'I', 'I', 42, 0, 8, 0, 0, 0,
+                1, 0,
+                0x0e, 0x01, 2, 0, (byte)bytes.length, 0, 0, 0, 26, 0, 0, 0, // ImageDescription
+                0, 0, 0, 0
+            };
+            byte[] tiff = ByteBuffer.allocate(header.length + bytes.length).put(header).put(bytes).array();
+            Metadata metadata = new Metadata();
+            new ExifReader().extract(new ByteArrayReader(tiff), metadata, 0, null);
+            ExifIFD0Directory directory = metadata.getFirstDirectoryOfType(ExifIFD0Directory.class);
+            int tag = ExifDirectoryBase.TAG_IMAGE_DESCRIPTION;
+            assertNotNull(directory);
+            assertFalse(metadata.hasErrors());
+            assertArrayEquals(bytes, directory.getStringValue(tag).getBytes());
+            assertArrayEquals(bytes, directory.getByteArray(tag));
+            assertEquals(texts[i], directory.getString(tag));
+            assertEquals(texts[i], directory.getString(tag, Charsets.ASCII.name()));
+            assertEquals(numbers[i], directory.getInt(tag));
+            assertEquals(numbers[i], directory.getLong(tag));
+        }
+    }
+
+    @Test
+    public void testOlympusCameraIdUsesTiffFieldType() throws Exception
+    {
+        byte[] cameraId = { 'A', 0, (byte)0xC3, (byte)0xA9 };
+        for (byte type : new byte[] { 2, 7 }) {
+            byte[] tiff = {
+                'I', 'I', 42, 0, 8, 0, 0, 0,
+                1, 0,
+                0x69, (byte)0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, // Exif SubIFD
+                0, 0, 0, 0,
+                1, 0,
+                0x7c, (byte)0x92, 7, 0, 26, 0, 0, 0, 44, 0, 0, 0, // Maker note
+                0, 0, 0, 0,
+                'O', 'L', 'Y', 'M', 'P', 0, 1, 0,
+                1, 0,
+                0x09, 0x02, type, 0, 4, 0, 0, 0, cameraId[0], cameraId[1], cameraId[2], cameraId[3],
+                0, 0, 0, 0
+            };
+            Metadata metadata = new Metadata();
+            new ExifReader().extract(new ByteArrayReader(tiff), metadata, 0, null);
+            OlympusMakernoteDirectory directory = metadata.getFirstDirectoryOfType(OlympusMakernoteDirectory.class);
+            int tag = OlympusMakernoteDirectory.TAG_CAMERA_ID;
+            assertNotNull(directory);
+            assertFalse(metadata.hasErrors());
+            assertArrayEquals(cameraId, directory.getByteArray(tag));
+            assertEquals(type == 2 ? "A" : "A\0\u00e9", directory.getDescription(tag));
+        }
     }
 
     @SuppressWarnings("ConstantConditions")

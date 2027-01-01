@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.imaging.png;
@@ -23,6 +22,7 @@ package com.drew.imaging.png;
 import com.drew.lang.Charsets;
 import com.drew.lang.KeyValuePair;
 import com.drew.lang.annotations.NotNull;
+import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.icc.IccDirectory;
 import com.drew.metadata.iptc.IptcDirectory;
@@ -36,6 +36,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -53,6 +54,8 @@ public class PngMetadataReaderTest
     private static final PngChunkType[] COMPRESSED_CHUNK_TYPES = {
         PngChunkType.iCCP, PngChunkType.zTXt, PngChunkType.iTXt
     };
+
+    private static final int INFLATE_LIMIT = 16 * 1024 * 1024;
 
     @NotNull
     private static Metadata processFile(@NotNull String filePath) throws PngProcessingException, IOException
@@ -129,6 +132,38 @@ public class PngMetadataReaderTest
     }
 
     @Test
+    public void testTimeChunkIgnoresDefaultLocale() throws Exception
+    {
+        TimeZone defaultTimeZone = TimeZone.getDefault();
+        Locale defaultFormatLocale = Locale.getDefault(Locale.Category.FORMAT);
+
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT"));
+            // Hindi defaults to Devanagari digits, which would be written into the tIME value
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("hi-IN-u-nu-deva"));
+
+            Metadata metadata = processFile("Tests/Data/gimp-8x12-greyscale-alpha-time-background.png");
+
+            PngDirectory timeDirectory = null;
+            for (PngDirectory directory : metadata.getDirectoriesOfType(PngDirectory.class)) {
+                if (PngChunkType.tIME.equals(directory.getPngChunkType()))
+                    timeDirectory = directory;
+            }
+
+            assertNotNull(timeDirectory);
+            assertEquals("2013:01:01 04:08:30", timeDirectory.getString(PngDirectory.TAG_LAST_MODIFICATION_TIME));
+
+            java.util.Date modTime = timeDirectory.getDate(PngDirectory.TAG_LAST_MODIFICATION_TIME);
+            assertNotNull(modTime);
+            assertEquals(1357013310000L, modTime.getTime());
+
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, defaultFormatLocale);
+            TimeZone.setDefault(defaultTimeZone);
+        }
+    }
+
+    @Test
     public void testCompressedIccProfile() throws Exception
     {
         byte[] profile = new byte[IccDirectory.TAG_TAG_COUNT + 4];
@@ -146,6 +181,66 @@ public class PngMetadataReaderTest
         assertNotNull(directory);
         assertEquals(profile.length, directory.getInt(IccDirectory.TAG_PROFILE_BYTE_COUNT));
         assertEquals("acsp", directory.getString(IccDirectory.TAG_SIGNATURE));
+    }
+
+    @Test
+    public void testCompressedIccProfileRejectsOversizedDeclaredLength() throws Exception
+    {
+        byte[] profile = new byte[148];
+        ByteBuffer buffer = ByteBuffer.wrap(profile);
+        buffer.putInt(0, 0x10000010);
+        buffer.putInt(128, 1);
+        buffer.putInt(132, 0x74657374);
+        buffer.putInt(136, 0x10000000);
+        buffer.putInt(140, 16);
+
+        Metadata metadata = readCompressedChunk(PngChunkType.iCCP, compress(profile));
+        IccDirectory directory = metadata.getFirstDirectoryOfType(IccDirectory.class);
+        assertNotNull(directory);
+        assertTrue(directory.getErrors().iterator().next().contains("profile size"));
+        assertFalse(directory.containsTag(0x74657374));
+    }
+
+    @Test
+    public void testCompressedIccProfileRejectsOutOfRangeTag() throws Exception
+    {
+        byte[] profile = new byte[148];
+        ByteBuffer buffer = ByteBuffer.wrap(profile);
+        buffer.putInt(0, profile.length);
+        buffer.putShort(24, (short)2026).putShort(26, (short)10).putShort(28, (short)20);
+        buffer.putInt(128, 1);
+        buffer.putInt(132, 0x74657374);
+        buffer.putInt(136, 0x10000000);
+        buffer.putInt(140, 16);
+
+        Metadata metadata = readCompressedChunk(PngChunkType.iCCP, compress(profile));
+        IccDirectory directory = metadata.getFirstDirectoryOfType(IccDirectory.class);
+        assertNotNull(directory);
+        assertTrue(directory.getErrors().iterator().next().contains("tag data exceeds profile size"));
+        assertFalse(directory.containsTag(0x74657374));
+    }
+
+    @Test
+    public void testCompressedIccProfileRejectsExcessiveTagCount() throws Exception
+    {
+        for (int length : new int[]{0, 1}) {
+            byte[] profile = new byte[132 + 4097 * 12];
+            ByteBuffer buffer = ByteBuffer.wrap(profile);
+            buffer.putInt(0, profile.length);
+            buffer.putShort(24, (short)2026).putShort(26, (short)10).putShort(28, (short)20);
+            buffer.putInt(128, 4097);
+            for (int i = 0; i < 4097; i++) {
+                buffer.putInt(132 + 12 * i, 0x74657374);
+                buffer.putInt(136 + 12 * i, i);
+                buffer.putInt(140 + 12 * i, length);
+            }
+
+            Metadata metadata = readCompressedChunk(PngChunkType.iCCP, compress(profile));
+            IccDirectory directory = metadata.getFirstDirectoryOfType(IccDirectory.class);
+            assertNotNull(directory);
+            assertTrue(directory.getErrors().iterator().next().contains("tag count exceeds supported limit"));
+            assertFalse(directory.containsTag(0x74657374));
+        }
     }
 
     @Test
@@ -191,7 +286,111 @@ public class PngMetadataReaderTest
         }
     }
 
+    @Test
+    public void testCompressedTextInflateLimit() throws Exception
+    {
+        for (PngChunkType chunkType : new PngChunkType[]{PngChunkType.zTXt, PngChunkType.iTXt}) {
+            Metadata metadata = readCompressedChunk(chunkType, compress(new byte[INFLATE_LIMIT]));
+            assertFalse(chunkType.toString(), metadata.hasErrors());
+            PngDirectory directory = metadata.getDirectoriesOfType(PngDirectory.class).toArray(new PngDirectory[0])[1];
+            @SuppressWarnings("unchecked")
+            List<KeyValuePair> pairs = (List<KeyValuePair>)directory.getObject(PngDirectory.TAG_TEXTUAL_DATA);
+            assertNotNull(chunkType.toString(), pairs);
+            assertEquals(INFLATE_LIMIT, pairs.get(0).getValue().getBytes().length);
+
+            metadata = readCompressedChunk(chunkType, compress(new byte[INFLATE_LIMIT + 1]));
+            assertSingleInflateLimitError(chunkType, metadata);
+            directory = metadata.getDirectoriesOfType(PngDirectory.class).toArray(new PngDirectory[0])[1];
+            assertFalse(chunkType.toString(), directory.containsTag(PngDirectory.TAG_TEXTUAL_DATA));
+        }
+    }
+
+    @Test
+    public void testCompressedChunksShareInflateLimit() throws Exception
+    {
+        for (PngChunkType chunkType : COMPRESSED_CHUNK_TYPES) {
+            // An iCCP chunk is charged for both its inflated bytes and its copied tag data.
+            int length = chunkType.equals(PngChunkType.iCCP) ? 5 * 1024 * 1024 : 9 * 1024 * 1024;
+            byte[] payload = new byte[length];
+            if (chunkType.equals(PngChunkType.iCCP)) {
+                ByteBuffer buffer = ByteBuffer.wrap(payload);
+                buffer.putInt(0, length);
+                buffer.putShort(24, (short)2026).putShort(26, (short)10).putShort(28, (short)20);
+                buffer.putInt(128, 1);
+                buffer.putInt(132, 0x74657374);
+                buffer.putInt(136, 144);
+                buffer.putInt(140, length - 144);
+            }
+
+            Metadata metadata = readCompressedChunks(chunkType, compress(payload), 2);
+            assertSingleInflateLimitError(chunkType, metadata);
+
+            if (chunkType.equals(PngChunkType.iCCP)) {
+                IccDirectory[] directories = metadata.getDirectoriesOfType(IccDirectory.class).toArray(new IccDirectory[0]);
+                assertEquals(2, directories.length);
+                assertFalse(directories[0].hasErrors());
+                assertEquals(length - 144, directories[0].getByteArray(0x74657374).length);
+                assertTrue(directories[1].hasErrors());
+                assertFalse(directories[1].containsTag(0x74657374));
+            } else {
+                PngDirectory[] directories = metadata.getDirectoriesOfType(PngDirectory.class).toArray(new PngDirectory[0]);
+                assertEquals(chunkType.toString(), 3, directories.length);
+                assertFalse(chunkType.toString(), directories[1].hasErrors());
+                assertTrue(chunkType.toString(), directories[1].containsTag(PngDirectory.TAG_TEXTUAL_DATA));
+                assertTrue(chunkType.toString(), directories[2].hasErrors());
+                assertFalse(chunkType.toString(), directories[2].containsTag(PngDirectory.TAG_TEXTUAL_DATA));
+            }
+        }
+    }
+
+    @Test
+    public void testOverlappingIccTagsShareInflateLimit() throws Exception
+    {
+        // Each profile declares 16 MiB but inflates to about 70 KiB, with 128 overlapping 64 KiB tag ranges that
+        // together copy 8 MiB, so only the first of two such profiles fits in the budget.
+        int tagCount = 128;
+        int tagLength = 64 * 1024;
+        int dataOffset = 4096;
+        byte[] payload = new byte[dataOffset + tagCount * 4 + tagLength];
+        ByteBuffer buffer = ByteBuffer.wrap(payload);
+        buffer.putInt(0, INFLATE_LIMIT);
+        buffer.putShort(24, (short)2026).putShort(26, (short)10).putShort(28, (short)20);
+        buffer.putInt(128, tagCount);
+        for (int i = 0; i < tagCount; i++) {
+            int pos = 132 + i * 12;
+            buffer.putInt(pos, 0x74650000 + i);
+            buffer.putInt(pos + 4, dataOffset + 4 * i);
+            buffer.putInt(pos + 8, tagLength);
+        }
+
+        Metadata metadata = readCompressedChunks(PngChunkType.iCCP, compress(payload), 2);
+        assertSingleInflateLimitError(PngChunkType.iCCP, metadata);
+
+        IccDirectory[] directories = metadata.getDirectoriesOfType(IccDirectory.class).toArray(new IccDirectory[0]);
+        assertEquals(2, directories.length);
+        assertFalse(directories[0].hasErrors());
+        assertEquals(tagLength, directories[0].getByteArray(0x74650000 + tagCount - 1).length);
+        assertTrue(directories[1].hasErrors());
+    }
+
+    private static void assertSingleInflateLimitError(PngChunkType chunkType, Metadata metadata)
+    {
+        List<String> errors = new ArrayList<String>();
+        for (Directory directory : metadata.getDirectories()) {
+            for (String error : directory.getErrors()) {
+                errors.add(error);
+            }
+        }
+        assertEquals(chunkType.toString(), 1, errors.size());
+        assertTrue(errors.get(0), errors.get(0).contains("Decompressed PNG chunk data exceeds the limit of " + INFLATE_LIMIT + " bytes"));
+    }
+
     private static Metadata readCompressedChunk(PngChunkType chunkType, byte[] compressedBytes) throws Exception
+    {
+        return readCompressedChunks(chunkType, compressedBytes, 1);
+    }
+
+    private static Metadata readCompressedChunks(PngChunkType chunkType, byte[] compressedBytes, int chunkCount) throws Exception
     {
         ByteArrayOutputStream chunkBytes = new ByteArrayOutputStream();
         chunkBytes.write((chunkType.equals(PngChunkType.iCCP) ? "Profile" : "Comment").getBytes(Charsets.ASCII));
@@ -210,7 +409,9 @@ public class PngMetadataReaderTest
         DataOutputStream output = new DataOutputStream(pngBytes);
         output.write(new byte[]{(byte)0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a});
         writeChunk(output, PngChunkType.IHDR, new byte[]{0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0});
-        writeChunk(output, chunkType, chunkBytes.toByteArray());
+        for (int i = 0; i < chunkCount; i++) {
+            writeChunk(output, chunkType, chunkBytes.toByteArray());
+        }
         writeChunk(output, PngChunkType.IDAT, compress(new byte[]{0, 0, 0, 0}));
         writeChunk(output, PngChunkType.IEND, new byte[0]);
         output.write(0x42);

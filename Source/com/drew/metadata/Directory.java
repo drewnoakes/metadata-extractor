@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata;
@@ -467,18 +466,11 @@ public abstract class Directory
         if (o instanceof Number) {
             return ((Number)o).intValue();
         } else if (o instanceof String || o instanceof StringValue) {
+            String text = StringValue.firstString(o.toString());
             try {
-                return Integer.parseInt(o.toString());
+                return Integer.parseInt(text);
             } catch (NumberFormatException nfe) {
-                // convert the char array to an int
-                String s = o.toString();
-                byte[] bytes = s.getBytes();
-                long val = 0;
-                for (byte aByte : bytes) {
-                    val = val << 8;
-                    val += (aByte & 0xff);
-                }
-                return (int)val;
+                return (int)packStringBytes(o, text);
             }
         } else if (o instanceof Rational[]) {
             Rational[] rationals = (Rational[])o;
@@ -695,7 +687,7 @@ public abstract class Directory
             return null;
         if (o instanceof String || o instanceof StringValue) {
             try {
-                return Double.parseDouble(o.toString());
+                return Double.parseDouble(StringValue.firstString(o.toString()));
             } catch (NumberFormatException nfe) {
                 return null;
             }
@@ -727,7 +719,7 @@ public abstract class Directory
             return null;
         if (o instanceof String || o instanceof StringValue) {
             try {
-                return Float.parseFloat(o.toString());
+                return Float.parseFloat(StringValue.firstString(o.toString()));
             } catch (NumberFormatException nfe) {
                 return null;
             }
@@ -749,6 +741,19 @@ public abstract class Directory
         throw new MetadataException("Tag '" + tagType + "' cannot be converted to a long.  It is of type '" + o.getClass() + "'.");
     }
 
+    private static long packStringBytes(Object value, String text)
+    {
+        // Like .NET, stop at the first zero byte without regard to the value's encoding.
+        byte[] bytes = value instanceof StringValue ? ((StringValue)value).getBytes() : text.getBytes();
+        long packed = 0;
+        for (byte b : bytes) {
+            if (b == 0)
+                break;
+            packed = (packed << 8) | (b & 0xff);
+        }
+        return packed;
+    }
+
     /** Returns the specified tag's value as a long.  If the tag is not set or cannot be converted, <code>null</code> is returned. */
     @Nullable
     public Long getLongObject(int tagType)
@@ -759,18 +764,11 @@ public abstract class Directory
         if (o instanceof Number)
             return ((Number)o).longValue();
         if (o instanceof String || o instanceof StringValue) {
+            String text = StringValue.firstString(o.toString());
             try {
-                return Long.parseLong(o.toString());
+                return Long.parseLong(text);
             } catch (NumberFormatException nfe) {
-                // convert the char array to an int
-                String s = o.toString();
-                byte[] bytes = s.getBytes();
-                long val = 0;
-                for (byte aByte : bytes) {
-                    val = val << 8;
-                    val += (aByte & 0xff);
-                }
-                return val;
+                return packStringBytes(o, text);
             }
         } else if (o instanceof Rational[]) {
             Rational[] rationals = (Rational[])o;
@@ -920,7 +918,7 @@ public abstract class Directory
             for (String datePattern : datePatterns) {
                 try {
 
-                    DateFormat parser = new SimpleDateFormat(datePattern);
+                    DateFormat parser = new SimpleDateFormat(datePattern, Locale.US);
 
                     /*
                      * Some older digital cameras, such as the Olympus C750UZ, may not have recorded a proper
@@ -1106,7 +1104,8 @@ public abstract class Directory
         if (bytes==null)
             return null;
         try {
-            return new String(bytes, charset);
+            String text = new String(bytes, charset);
+            return getStringValue(tagType) == null ? text : StringValue.firstString(text);
         } catch (UnsupportedEncodingException e) {
             return null;
         }

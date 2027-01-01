@@ -15,12 +15,14 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 package com.drew.metadata.heif.boxes;
 
+import com.drew.imaging.isobmff.IsoBox;
+import com.drew.imaging.isobmff.IsoBoxIterator;
 import com.drew.lang.SequentialReader;
+import com.drew.lang.annotations.NotNull;
 
 import java.io.IOException;
 
@@ -32,6 +34,8 @@ public class Box
     public long size;
     public String type;
     String usertype;
+    /** The number of bytes read for this box's size, type and usertype, 16 more for each of an extended size and a uuid. */
+    public int headerSize = 8;
 
     public Box(SequentialReader reader) throws IOException
     {
@@ -39,12 +43,27 @@ public class Box
         this.type = reader.getString(4);
         if (size == 1) {
             size = reader.getInt64();
+            headerSize = 16;
         } else if (size == 0) {
             size = -1;
         }
         if (type.equals("uuid")) {
             usertype = reader.getString(16);
+            headerSize += 16;
         }
+    }
+
+    /**
+     * The header of a box read by {@link IsoBoxIterator}, for the box classes of this package.
+     * Pass it with {@link IsoBoxIterator#payload()}, whose positions start at 0 like those of a
+     * reader over the payload bytes, as classes such as {@link HandlerBox} expect.
+     */
+    public Box(@NotNull IsoBox box)
+    {
+        this.size = box.size;
+        this.type = box.type;
+        this.usertype = box.usertype == null ? null : new String(box.usertype);
+        this.headerSize = (int) (box.payloadOffset - box.offset);
     }
 
     public Box(Box box)
@@ -52,5 +71,6 @@ public class Box
         this.size = box.size;
         this.type = box.type;
         this.usertype = box.usertype;
+        this.headerSize = box.headerSize;
     }
 }

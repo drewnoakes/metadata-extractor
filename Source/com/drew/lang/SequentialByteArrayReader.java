@@ -15,7 +15,6 @@
  *
  * More information about this project is available at:
  *
- *    https://drewnoakes.com/code/exif/
  *    https://github.com/drewnoakes/metadata-extractor
  */
 
@@ -71,10 +70,7 @@ public class SequentialByteArrayReader extends SequentialReader
     public byte[] getBytes(int count) throws IOException
     {
         validateCount(count);
-
-        if ((long)_index + count > _bytes.length) {
-            throw new EOFException("End of data reached.");
-        }
+        validateAvailableBytes(count);
 
         byte[] bytes = new byte[count];
         System.arraycopy(_bytes, _index, bytes, 0, count);
@@ -84,16 +80,29 @@ public class SequentialByteArrayReader extends SequentialReader
     }
 
     @Override
+    public int getBytesUpTo(@NotNull byte[] buffer, int offset, int count) throws IOException
+    {
+        int available = Math.max(0, Math.min(count, _bytes.length - _index));
+        System.arraycopy(_bytes, _index, buffer, offset, available);
+        _index += available;
+        return available;
+    }
+
+    @Override
     public void getBytes(@NotNull byte[] buffer, int offset, int count) throws IOException
     {
-        validateCount(count);
-
-        if ((long)_index + count > _bytes.length) {
-            throw new EOFException("End of data reached.");
-        }
+        validateBufferRange(buffer.length, offset, count);
+        validateAvailableBytes(count);
 
         System.arraycopy(_bytes, _index, buffer, offset, count);
         _index += count;
+    }
+
+    private void validateAvailableBytes(int count) throws EOFException
+    {
+        if ((long)_index + count > _bytes.length) {
+            throw new EOFException("End of data reached.");
+        }
     }
 
     @Override

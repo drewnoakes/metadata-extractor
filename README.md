@@ -1,4 +1,4 @@
-![metadata-extractor logo](https://cdn.rawgit.com/drewnoakes/metadata-extractor/master/Resources/metadata-extractor-logo.svg)
+![metadata-extractor logo](https://raw.githubusercontent.com/drewnoakes/metadata-extractor/main/Resources/metadata-extractor-logo.svg)
 
 [![metadata-extractor build status](https://github.com/drewnoakes/metadata-extractor/actions/workflows/maven.yml/badge.svg)](https://github.com/drewnoakes/metadata-extractor/actions/workflows/maven.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/com.drewnoakes/metadata-extractor.svg?maxAge=86400)](https://mvnrepository.com/artifact/com.drewnoakes/metadata-extractor)
@@ -33,6 +33,9 @@ With that `Metadata` instance, you can [iterate or query](https://github.com/dre
 [various tag values](https://github.com/drewnoakes/metadata-extractor/wiki/SampleOutput) that were read from the image.
 
 ## Features
+
+See the [format documentation](docs/formats) for
+format-specific behavior, limitations, and references.
 
 The library understands several formats of metadata, many of which may be present in a single image:
 
@@ -125,7 +128,7 @@ An easier way to help is to contribute to the [sample image file library](https:
 
 ## Credits
 
-This library is developed by [Drew Noakes](https://drewnoakes.com/code/exif/).
+This library is developed by [Drew Noakes](https://github.com/drewnoakes).
 
 Thanks are due to the many [users](https://github.com/drewnoakes/metadata-extractor/wiki/UsedBy) who sent in suggestions, bug reports,
 [sample images](https://github.com/drewnoakes/metadata-extractor-images/wiki) from their cameras as well as encouragement.
@@ -141,5 +144,4 @@ Wherever possible, they have been credited in the source code and commit logs.
 
 More information about this project is available at:
 
-* https://drewnoakes.com/code/exif/
 * https://github.com/drewnoakes/metadata-extractor/
