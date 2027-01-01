@@ -19,12 +19,14 @@
  */
 package com.drew.metadata;
 
+import com.drew.lang.Charsets;
 import com.drew.lang.Rational;
 import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.exif.ExifSubIFDDirectory;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.nio.charset.Charset;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
 import java.util.Locale;
@@ -77,6 +79,33 @@ public class DirectoryTest
         assertEquals(new Rational(value, 1), _directory.getRational(tagType));
         assertArrayEquals(new int[]{value}, _directory.getIntArray(tagType));
         assertArrayEquals(new byte[]{(byte)value}, _directory.getByteArray(tagType));
+    }
+
+    @Test
+    public void testStringValueDecodesBeforeLookingForNul() throws Exception
+    {
+        for (Charset charset : new Charset[] { Charsets.UTF_16LE, Charsets.UTF_16BE }) {
+            byte[] bytes = "42\0other".getBytes(charset);
+            StringValue value = new StringValue(bytes, charset);
+            _directory.setStringValue(321, value);
+
+            assertEquals("42", value.toString());
+            assertEquals("42", value.toString(charset));
+            assertEquals("42", _directory.getString(321, charset.name()));
+            assertEquals(42, _directory.getInt(321));
+            assertEquals(42L, _directory.getLong(321));
+            assertEquals(42.0, _directory.getDouble(321), 0);
+            assertEquals("42", new StringValue("42".getBytes(charset), charset).toString());
+        }
+    }
+
+    @Test
+    public void testStringValueIntegerFallbackUsesOriginalBytesBeforeFirstZero() throws Exception
+    {
+        _directory.setStringValue(321, new StringValue(new byte[] { (byte)0xE9, 0, 'B' }, Charsets.ISO_8859_1));
+
+        assertEquals(0xE9, _directory.getInt(321));
+        assertEquals(0xE9L, _directory.getLong(321));
     }
 
     @Test public void testSetAndGetIntArray() throws Exception

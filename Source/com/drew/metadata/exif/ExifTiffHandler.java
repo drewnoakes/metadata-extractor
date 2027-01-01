@@ -252,6 +252,7 @@ public class ExifTiffHandler extends DirectoryTiffHandler
         }
         int entriesEnd = 4 + 4 * numberOfKeys;
         Set<Integer> processedKeys = new HashSet<Integer>();
+        int asciiPoolLength = -1;
 
         for (int i = 4; i < entriesEnd; i += 4) {
             int keyId = geoKeys[i];
@@ -307,11 +308,16 @@ public class ExifTiffHandler extends DirectoryTiffHandler
                     continue;
                 }
                 byte[] bytes = ((StringValue)value).getBytes();
-                if (!checkGeoTiffRange(directory, keyId, offset, count, bytes.length))
+                if (asciiPoolLength < 0) {
+                    asciiPoolLength = 0;
+                    while (asciiPoolLength < bytes.length && bytes[asciiPoolLength] != 0)
+                        asciiPoolLength++;
+                }
+                if (!checkGeoTiffRange(directory, keyId, offset, count, asciiPoolLength))
                     continue;
                 boolean validAscii = true;
                 for (int j = offset; j < offset + count; j++) {
-                    if (bytes[j] <= 0) {
+                    if (bytes[j] < 0) {
                         validAscii = false;
                         break;
                     }
