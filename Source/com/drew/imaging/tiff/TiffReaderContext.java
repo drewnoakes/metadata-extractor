@@ -34,25 +34,7 @@ import java.util.Set;
 public final class TiffReaderContext
 {
     @NotNull
-    private final Set<Integer> _visitedIfdOffsets;
-
-    public TiffReaderContext()
-    {
-        _visitedIfdOffsets = new HashSet<Integer>();
-    }
-
-    /**
-     * Creates a context that shares {@code visitedIfdOffsets}, supporting callers of the deprecated
-     * {@code Set<Integer>} overloads of {@link TiffReader#processIfd} and {@link TiffHandler#customProcessTag}.
-     *
-     * @param visitedIfdOffsets the IFD offsets already visited, which this context updates
-     * @deprecated Use {@link #TiffReaderContext()} and pass the context through the walk instead.
-     */
-    @Deprecated
-    public TiffReaderContext(@NotNull Set<Integer> visitedIfdOffsets)
-    {
-        _visitedIfdOffsets = visitedIfdOffsets;
-    }
+    private final Set<Integer> _visitedIfdOffsets = new HashSet<Integer>();
 
     /**
      * Records a visit to the IFD at {@code ifdOffset}, so cyclic or repeated directory pointers are not followed again.
@@ -63,12 +45,5 @@ public final class TiffReaderContext
     public boolean tryVisitIfd(int ifdOffset)
     {
         return _visitedIfdOffsets.add(ifdOffset);
-    }
-
-    /** Supports the deprecated {@code Set<Integer>} overloads, which share this context's visited offsets. */
-    @NotNull
-    Set<Integer> getVisitedIfdOffsets()
-    {
-        return _visitedIfdOffsets;
     }
 }

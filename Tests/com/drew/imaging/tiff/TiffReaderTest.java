@@ -31,8 +31,6 @@ import org.junit.Test;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.HashSet;
-import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -177,23 +175,6 @@ public class TiffReaderTest
             assertHasError(metadata, "reserved");
             assertEquals(0, metadata.getFirstDirectoryOfType(ExifIFD0Directory.class).getTagCount());
         }
-    }
-
-    @Test
-    @SuppressWarnings("deprecation")
-    public void testDeprecatedProcessIfdOverloadSharesVisitedOffsets() throws Exception
-    {
-        ByteBuffer data = ByteBuffer.allocate(14).order(ByteOrder.LITTLE_ENDIAN);
-        data.position(8);
-        data.putShort((short)0).putInt(0);
-        ExifTiffHandler handler = new ExifTiffHandler(new Metadata(), null, 0);
-        handler.setTiffMarker(42);
-        Set<Integer> visited = new HashSet<Integer>();
-
-        TiffReader.processIfd(handler, new ByteArrayReader(data.array()), visited, 8, 0);
-
-        assertTrue(visited.contains(8));
-        assertFalse(new TiffReaderContext(visited).tryVisitIfd(8));
     }
 
     @Test

@@ -359,20 +359,6 @@ public class ExifTiffHandler extends DirectoryTiffHandler
         return null;
     }
 
-    /**
-     * @deprecated Use {@link #customProcessTag(TiffReaderContext, int, int, RandomAccessReader, int, int)} instead.
-     */
-    @Deprecated
-    public boolean customProcessTag(final int tagOffset,
-                                    final @NotNull Set<Integer> processedIfdOffsets,
-                                    final int tiffHeaderOffset,
-                                    final @NotNull RandomAccessReader reader,
-                                    final int tagId,
-                                    final int byteCount) throws IOException
-    {
-        return customProcessTag(new TiffReaderContext(processedIfdOffsets), tagOffset, tiffHeaderOffset, reader, tagId, byteCount);
-    }
-
     @Override
     public boolean customProcessTag(final @NotNull TiffReaderContext context,
                                     final int tagOffset,

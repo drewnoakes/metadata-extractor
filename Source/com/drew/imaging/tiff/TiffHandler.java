@@ -26,7 +26,6 @@ import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.StringValue;
 
 import java.io.IOException;
-import java.util.Set;
 
 /**
  * Interface of an class capable of handling events raised during the reading of a TIFF file
@@ -80,9 +79,7 @@ public interface TiffHandler
     /**
      * Allows the handler to process a tag's value itself, rather than having the {@link TiffReader} decode it.
      * <p>
-     * The default implementation delegates to the deprecated {@code Set<Integer>} overload, so existing handlers keep
-     * working. Handlers should override this method instead, and pass {@code context} to any nested
-     * {@link TiffReader#processIfd} calls.
+     * Handlers should pass {@code context} to any nested {@link TiffReader#processIfd} calls.
      *
      * @param context the state of the current walk
      * @param tagOffset the offset of the tag's value within {@code reader}
@@ -92,22 +89,8 @@ public interface TiffHandler
      * @param byteCount the number of bytes in the tag's value
      * @return {@code true} if the handler processed the tag, or {@code false} to have the reader decode it
      */
-    default boolean customProcessTag(@NotNull TiffReaderContext context,
-                                     int tagOffset,
-                                     int tiffHeaderOffset,
-                                     @NotNull RandomAccessReader reader,
-                                     int tagId,
-                                     int byteCount) throws IOException
-    {
-        return customProcessTag(tagOffset, context.getVisitedIfdOffsets(), tiffHeaderOffset, reader, tagId, byteCount);
-    }
-
-    /**
-     * @deprecated Override {@link #customProcessTag(TiffReaderContext, int, int, RandomAccessReader, int, int)} instead.
-     */
-    @Deprecated
-    boolean customProcessTag(int tagOffset,
-                             @NotNull Set<Integer> processedIfdOffsets,
+    boolean customProcessTag(@NotNull TiffReaderContext context,
+                             int tagOffset,
                              int tiffHeaderOffset,
                              @NotNull RandomAccessReader reader,
                              int tagId,

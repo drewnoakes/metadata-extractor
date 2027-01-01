@@ -27,7 +27,6 @@ import com.drew.lang.annotations.Nullable;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.Set;
 
 /**
  * Processes TIFF-formatted data, calling into client code via that {@link TiffHandler} interface.
@@ -131,37 +130,6 @@ public class TiffReader
                                   final int tiffHeaderOffset) throws IOException
     {
         processIfd(handler, reader, context, ifdOffset, tiffHeaderOffset, false);
-    }
-
-    /**
-     * Processes a classic (non-BigTIFF) TIFF IFD.
-     *
-     * @deprecated Use {@link #processIfd(TiffHandler, RandomAccessReader, TiffReaderContext, int, int)} instead.
-     */
-    @Deprecated
-    public static void processIfd(@NotNull final TiffHandler handler,
-                                  @NotNull final RandomAccessReader reader,
-                                  @NotNull final Set<Integer> processedIfdOffsets,
-                                  final int ifdOffset,
-                                  final int tiffHeaderOffset) throws IOException
-    {
-        processIfd(handler, reader, new TiffReaderContext(processedIfdOffsets), ifdOffset, tiffHeaderOffset, false);
-    }
-
-    /**
-     * Processes classic TIFF or BigTIFF IFDs.
-     *
-     * @deprecated Use {@link #processIfd(TiffHandler, RandomAccessReader, TiffReaderContext, int, int, boolean)} instead.
-     */
-    @Deprecated
-    public static void processIfd(@NotNull final TiffHandler handler,
-                                  @NotNull final RandomAccessReader reader,
-                                  @NotNull final Set<Integer> processedIfdOffsets,
-                                  final int ifdOffset,
-                                  final int tiffHeaderOffset,
-                                  final boolean isBigTiff) throws IOException
-    {
-        processIfd(handler, reader, new TiffReaderContext(processedIfdOffsets), ifdOffset, tiffHeaderOffset, isBigTiff);
     }
 
     /**
