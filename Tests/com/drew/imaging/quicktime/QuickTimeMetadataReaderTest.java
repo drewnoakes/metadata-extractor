@@ -21,10 +21,10 @@ package com.drew.imaging.quicktime;
 
 import com.drew.imaging.ImageMetadataReader;
 import com.drew.lang.SequentialByteArrayReader;
+import com.drew.lang.SequentialReader;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.mov.QuickTimeDirectory;
-import com.drew.metadata.mov.atoms.Atom;
 import com.drew.metadata.mov.media.QuickTimeVideoDirectory;
 import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
 import org.junit.Test;
@@ -49,8 +49,12 @@ public class QuickTimeMetadataReaderTest
     private static final String ARTIST_KEY = "com.apple.quicktime.artist";
     private static final String SPATIAL_AGGRESSORS_SEEN_KEY = "com.apple.quicktime.spatial.aggressors-seen";
 
+    /**
+     * A 'moov' inside 'moov' has no registered path below it, so the walk passes the whole chain
+     * as one box: no recursion, no error.
+     */
     @Test
-    public void testDeeplyNestedAtomsReportErrorRatherThanOverflowingStack() throws Exception
+    public void testDeeplyNestedAtomsArePassedRatherThanOverflowingStack() throws Exception
     {
         Metadata metadata = ImageMetadataReader.readMetadata(
             new ByteArrayInputStream(createDeeplyNestedAtomBytes()));
@@ -58,7 +62,8 @@ public class QuickTimeMetadataReaderTest
         QuickTimeDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeDirectory.class);
 
         assertNotNull(directory);
-        assertTrue(containsError(directory, "Atom nesting too deep."));
+        assertEquals("qt  ", directory.getString(QuickTimeDirectory.TAG_MAJOR_BRAND));
+        assertFalse(directory.getErrors().toString(), directory.hasErrors());
     }
 
     @Test
@@ -70,7 +75,36 @@ public class QuickTimeMetadataReaderTest
         QuickTimeDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeDirectory.class);
 
         assertNotNull(directory);
-        assertFalse(containsError(directory, "Atom nesting too deep."));
+        assertFalse(directory.getErrors().toString(), directory.hasErrors());
+        assertEquals(TEST_DURATION, (long)directory.getLong(QuickTimeDirectory.TAG_DURATION));
+        assertEquals(TEST_TIME_SCALE, (long)directory.getLong(QuickTimeDirectory.TAG_TIME_SCALE));
+    }
+
+    @Test
+    public void testPreferredVolumePreservesFraction() throws Exception
+    {
+        byte[] bytes = createMovieHeaderBytes();
+        int volumeOffset = FTYP_LENGTH + 16 + 24;
+        bytes[volumeOffset + 1] = (byte)0xFF;
+
+        Metadata metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(bytes));
+        QuickTimeDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeDirectory.class);
+
+        assertNotNull(directory);
+        assertEquals(0.99609375, directory.getDouble(QuickTimeDirectory.TAG_PREFERRED_VOLUME), 0.0);
+    }
+
+    @Test
+    public void testReadMetadataFromSequentialReader() throws Exception
+    {
+        SequentialReader reader = new SequentialByteArrayReader(createMovieHeaderBytes());
+        reader.setMotorolaByteOrder(false);
+
+        Metadata metadata = QuickTimeMetadataReader.readMetadata(reader);
+        QuickTimeDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeDirectory.class);
+
+        assertNotNull(directory);
+        assertFalse(metadata.hasErrors());
         assertEquals(TEST_DURATION, (long)directory.getLong(QuickTimeDirectory.TAG_DURATION));
         assertEquals(TEST_TIME_SCALE, (long)directory.getLong(QuickTimeDirectory.TAG_TIME_SCALE));
     }
@@ -134,9 +168,11 @@ public class QuickTimeMetadataReaderTest
     {
         // Each atom declares 0x7FFFFFFE entries but holds none
         for (String type : new String[]{"stts", "stsd"}) {
-            QuickTimeVideoDirectory directory = readVideoDirectory(createVideoTrackBytes(type, 0x7FFFFFFE, new byte[0]));
+            Metadata metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(createVideoTrackBytes(type, 0x7FFFFFFE, new byte[0])));
+            QuickTimeDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeDirectory.class);
 
-            assertTrue(containsError(directory, "End of data reached."));
+            assertNotNull(directory);
+            assertTrue(containsError(directory, "Error reading box '" + type + "': End of data reached."));
         }
     }
 
@@ -225,15 +261,6 @@ public class QuickTimeMetadataReaderTest
         QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
         assertNotNull(directory);
         return directory;
-    }
-
-    @Test
-    public void testAtomTypeIsReadAsLatin1() throws Exception
-    {
-        byte[] bytes = new byte[8];
-        writeAtomHeader(bytes, 0, 8, "\u00A9nam");
-
-        assertEquals("\u00A9nam", new Atom(new SequentialByteArrayReader(bytes)).type);
     }
 
     @Test
@@ -434,20 +461,6 @@ public class QuickTimeMetadataReaderTest
         writeUInt32(bytes, offset + 12, size);
     }
 
-    /**
-     * Both readers terminate their outermost loop by reading past the end of the stream, which
-     * records an "End of data reached." error on every file, so tests check for the specific
-     * error of interest rather than for the absence of all errors.
-     */
-    private static boolean containsError(Directory directory, String message)
-    {
-        for (String error : directory.getErrors()) {
-            if (error.equals(message))
-                return true;
-        }
-        return false;
-    }
-
     private static void writeAtomHeader(byte[] bytes, int offset, long size, String type)
     {
         writeUInt32(bytes, offset, size);
@@ -467,5 +480,14 @@ public class QuickTimeMetadataReaderTest
         for (int i = 0; i < value.length(); i++) {
             bytes[offset + i] = (byte)value.charAt(i);
         }
+    }
+
+    private static boolean containsError(Directory directory, String message)
+    {
+        for (String error : directory.getErrors()) {
+            if (error.equals(message))
+                return true;
+        }
+        return false;
     }
 }

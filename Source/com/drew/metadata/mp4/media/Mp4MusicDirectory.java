@@ -17,28 +17,39 @@
  *
  *    https://github.com/drewnoakes/metadata-extractor
  */
-package com.drew.metadata.mov.atoms;
+package com.drew.metadata.mp4.media;
 
-import com.drew.lang.SequentialReader;
+import com.drew.lang.annotations.NotNull;
 
-import java.io.IOException;
+import java.util.HashMap;
 
-/**
- * https://developer.apple.com/library/content/documentation/QuickTime/QTFF/QTFFChap2/qtff2.html#//apple_ref/doc/uid/TP40000939-CH204-BBCHHGBH
- *
- * @author Payton Garland
- */
-public class SampleDescription
+/** A QuickTime music track ({@code musi}): only the media's times and language are read. */
+public class Mp4MusicDirectory extends Mp4MediaDirectory
 {
-    long sampleDescriptionSize;
-    String dataFormat;
-    int dataReferenceIndex;
-
-    public SampleDescription(SequentialReader reader) throws IOException
+    public Mp4MusicDirectory()
     {
-        sampleDescriptionSize = reader.getUInt32();
-        dataFormat = reader.getString(4);
-        reader.skip(6); // Reserved
-        dataReferenceIndex = reader.getUInt16();
+        this.setDescriptor(new Mp4MusicDescriptor(this));
+    }
+
+    @NotNull
+    private static final HashMap<Integer, String> _tagNameMap = new HashMap<Integer, String>();
+
+    static
+    {
+        Mp4MediaDirectory.addMp4MediaTags(_tagNameMap);
+    }
+
+    @NotNull
+    @Override
+    public String getName()
+    {
+        return "MP4 Music";
+    }
+
+    @NotNull
+    @Override
+    protected HashMap<Integer, String> getTagNameMap()
+    {
+        return _tagNameMap;
     }
 }

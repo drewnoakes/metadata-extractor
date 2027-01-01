@@ -17,12 +17,15 @@
  *
  *    https://github.com/drewnoakes/metadata-extractor
  */
-package com.drew.metadata.mov;
+package com.drew.metadata.mp4.media;
 
-public class QuickTimeContext
+import com.drew.lang.annotations.NotNull;
+import com.drew.metadata.TagDescriptor;
+
+public class Mp4MusicDescriptor extends TagDescriptor<Mp4MusicDirectory>
 {
-    public Long creationTime;
-    public Long modificationTime;
-    public Long timeScale;
-    public Long duration;
+    public Mp4MusicDescriptor(@NotNull Mp4MusicDirectory directory)
+    {
+        super(directory);
+    }
 }

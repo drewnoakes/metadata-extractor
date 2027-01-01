@@ -12,6 +12,7 @@ code alone is not enough to identify a payload's meaning.
   `Source/com/drew/imaging/isobmff/`. Directories are in
   `Source/com/drew/metadata/mp4/`. The registered paths choose which boxes and
   containers are read; the handler type of a track controls media parsing.
+  The same readers read [QuickTime](QUICKTIME.md) files.
   `Mp4MetadataReader.readMetadata(IsoInput)` takes a stream, a file, or a
   `RandomAccessReader`; `ImageMetadataReader.readMetadata(File)` reads MP4 as a
   file. Sample data that `IsoSamples` asks for from an `mdat` before `moov` is
@@ -47,10 +48,10 @@ another format. `USER_DATA_READER`, which reads location, title, comment and
 `Xtra` values from `udta`, can be left out or replaced.
 
 The MP4 layout is the standard ISO layout (`IsoStandardLayout`) with QuickTime's
-deviations: a `meta` box in `moov` or `trak` without a FullBox header, its `keys`
-box, and sound descriptions of version 1 and 2. A `meta` box in `moov` or `trak`
-is found in both forms, so the layout looks at its first four bytes: version and
-flags of a FullBox are 0, the size of a first child box is not. The walk descends only into
+deviations: a `meta` box without a FullBox header, its `keys` box, and sound
+descriptions of version 1 and 2. A `meta` box is found in both forms, so the
+layout looks at its first four bytes wherever the box is: version and flags of a
+FullBox are 0, the size of a first child box is not. The walk descends only into
 containers on the way to a registered path and skips everything else unread. A
 box is read where its path says it is: an `hdlr` or `minf` box outside
 `moov/trak/mdia` does not start a media directory. A box with several readers is
@@ -67,12 +68,44 @@ then says that the rest are dropped.
 box iterator.
 
 File-level values are stored in `Mp4Directory`. Each track whose `hdlr` handler
-type is `soun`, `vide`, `hint`, `text` or `meta` gets one media directory of the
-matching type (`Mp4SoundDirectory`, `Mp4VideoDirectory`, `Mp4HintDirectory`,
-`Mp4TextDirectory`, `Mp4MetaDirectory`); tracks of other handler types get none.
-Media header values are kept per track, so a track without `mdhd` does not take
-the values of the track before it. Each `uuid` box at the top level, in `moov` or
-in `trak` gets one `Mp4UuidBoxDirectory`.
+type is `soun`, `vide`, `hint`, `text` or `meta`, or QuickTime's `tmcd`, `sbtl`
+or `musi`, gets one media directory of the matching type (`Mp4SoundDirectory`,
+`Mp4VideoDirectory`, `Mp4HintDirectory`, `Mp4TextDirectory`, `Mp4MetaDirectory`,
+`Mp4TimecodeDirectory`, `Mp4SubtitleDirectory`, `Mp4MusicDirectory`); tracks of
+other handler types get none. Media header values are kept per track, so a track
+without `mdhd` does not take the values of the track before it, and the track's
+`mdhd` is applied whether it comes before or after its `hdlr`. A language code
+of all zero bits is left out. Each `uuid` box at the top level, in `moov` or in
+`trak` gets one `Mp4UuidBoxDirectory`.
+
+## What Java reads from QuickTime's side of the format
+
+MP4 and QuickTime files share these readers, so an MP4 file gets what a
+QuickTime file gets:
+
+- The shared Java `mvhd` reader decodes preferred volume as signed 8.8
+  fixed-point (`0x0100` is full volume).
+- `mvhd` fills `Mp4Directory` with QuickTime's preview, poster, selection and
+  current times, which ISO/IEC 14496-12 leaves pre-defined. The video sample
+  description gives `Mp4VideoDirectory` the vendor, temporal and spatial quality
+  and color table ID, pre-defined in the ISO form too.
+- A `meta` whose `hdlr` is `mdta` (keys and values) or `mdir` (an iTunes-style
+  list), at the top level, under `moov`, `udta` or a track, gets a
+  `QuickTimeMetadataDirectory` of `Source/com/drew/metadata/mov/metadata/`,
+  also when none of its values has a tag. Value types read from `mdta`: UTF-8
+  strings (1), JPEG, PNG and BMP data (13, 14, 27), signed integers of one to
+  four or of eight bytes (21), unsigned integers of up to four bytes (22),
+  32-bit floats (23), and arrays of 32-bit integers (30). An integer of another
+  size is reported as an error. String, image and array values larger than the
+  walk's buffer limit are skipped with an error.
+- `XMP_` wherever a file-level atom can be, including in top-level `udta`, adds
+  an XMP directory; Canon's `CNTH` at those same paths gives `Mp4Directory` the
+  date and time of its Exif thumbnail.
+- Text, subtitle and timecode tracks get the values of QuickTime's sample
+  descriptions (entries of the formats `text`, `tx3g` and `tmcd`; an entry of
+  another format, such as `wvtt`, has other fields and is not read) and of the
+  timecode media information atom (`tcmi`). The `tx3g` foreground color is
+  stored as four unsigned 8-bit components in RGBA order.
 
 The boxes inside the first sample entry of a sound or video track are read for
 what they say about the stream. A sound track gets its maximum and average
@@ -112,8 +145,9 @@ image resource, and XMP readers.
 
 ## Java directory relationships
 
-Media directories and `Mp4UuidBoxDirectory` instances identify the file's
-`Mp4Directory` as their parent, when the file context has one. Decoded Exif, IPTC,
+Media directories, `QuickTimeMetadataDirectory` and `Mp4UuidBoxDirectory`
+instances identify the file's `Mp4Directory` as their parent, when the file
+context has one. Decoded Exif, IPTC,
 Photoshop and XMP payloads inside a UUID retain that UUID directory as their
 parent, preserving any deeper relationships. Separate extractions and sibling
 tracks do not acquire parents from one another.

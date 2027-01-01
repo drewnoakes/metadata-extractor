@@ -71,7 +71,8 @@ public class Mp4LayoutTest
     public void testMetaWithAndWithoutFullBoxHeader() throws Exception
     {
         byte[] hdlr = box("hdlr", new byte[8], ascii("mdta"), new byte[12]);
-        byte[] ilst = box("ilst", new byte[] {7});
+        // one item without a value, named by the key index 7
+        byte[] ilst = box("ilst", box("\u0000\u0000\u0000\u0007"));
         byte[] large = box("free", new byte[20000]);
         for (byte[] fullBoxHeader : new byte[][] {new byte[0], new byte[4]}) {
             for (byte[] filler : new byte[][] {new byte[0], large}) {
@@ -86,10 +87,16 @@ public class Mp4LayoutTest
                         public void read(@NotNull IsoBoxContext box) throws IOException
                         {
                             String type = box.box().type;
-                            if (type.equals("meta"))
+                            if (type.equals("meta")) {
                                 seen.add("meta");
-                            else
-                                seen.add(box.parent().parent().box().type + "/" + type + (type.equals("ilst") ? box.payload().getUInt8() : ""));
+                                return;
+                            }
+                            String item = "";
+                            if (type.equals("ilst")) {
+                                box.payload().skip(7);
+                                item += box.payload().getUInt8();
+                            }
+                            seen.add(box.parent().parent().box().type + "/" + type + item);
                         }
                     }, paths.toArray(new String[0]));
                     byte[] meta = box("meta", fullBoxHeader, hdlr, filler, ilst);

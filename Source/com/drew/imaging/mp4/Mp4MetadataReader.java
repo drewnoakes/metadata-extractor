@@ -38,7 +38,7 @@ import java.io.InputStream;
 import java.util.List;
 
 /**
- * Obtains metadata from MP4 files, with box readers registered by path; see
+ * Obtains metadata from MP4 and QuickTime files, with box readers registered by path; see
  * {@link IsoBoxReaders} for how they are walked.
  */
 public class Mp4MetadataReader
@@ -67,6 +67,15 @@ public class Mp4MetadataReader
     {
         Metadata metadata = new Metadata();
         extract(input, metadata);
+        return metadata;
+    }
+
+    /** Reads {@code input} with {@code readers} instead of {@link #ALL_READERS}; see {@link #compile}. */
+    @NotNull
+    public static Metadata readMetadata(@NotNull IsoInput input, @NotNull Iterable<? extends IsoBoxReader> readers) throws IOException
+    {
+        Metadata metadata = new Metadata();
+        compile(readers).read(input, newRoot(metadata, null));
         return metadata;
     }
 

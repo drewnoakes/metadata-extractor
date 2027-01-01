@@ -72,6 +72,21 @@ public class Mp4MetadataReaderTest
     }
 
     @Test
+    public void testPreferredVolumeUsesSignedFixedPoint() throws Exception
+    {
+        byte[] bytes = createMovieHeaderBytes();
+        int volumeOffset = FTYP_LENGTH + 16 + 24;
+        bytes[volumeOffset] = (byte)0xFF;
+        bytes[volumeOffset + 1] = (byte)0x80;
+
+        Metadata metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(bytes));
+        Mp4Directory directory = metadata.getFirstDirectoryOfType(Mp4Directory.class);
+
+        assertNotNull(directory);
+        assertEquals(-0.5, directory.getDouble(Mp4Directory.TAG_PREFERRED_VOLUME), 0.0);
+    }
+
+    @Test
     public void testReadMetadataFromSequentialReader() throws Exception
     {
         SequentialReader reader = new SequentialByteArrayReader(createMovieHeaderBytes());

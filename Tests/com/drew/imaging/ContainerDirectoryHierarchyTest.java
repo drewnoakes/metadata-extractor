@@ -9,11 +9,11 @@
  */
 package com.drew.imaging;
 
+import com.drew.imaging.isobmff.IsoInput;
 import com.drew.imaging.mp4.Mp4MetadataReader;
-import com.drew.imaging.quicktime.QuickTimeReader;
+import com.drew.imaging.quicktime.QuickTimeMetadataReader;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
-import com.drew.metadata.mov.QuickTimeAtomHandler;
 import com.drew.metadata.mov.QuickTimeDirectory;
 import com.drew.metadata.mp4.Mp4Directory;
 import com.drew.metadata.mp4.media.Mp4UuidBoxDirectory;
@@ -35,10 +35,10 @@ public class ContainerDirectoryHierarchyTest
     public void testQuickTimeHandlersUseTheirOwnContainer() throws Exception
     {
         for (String type : new String[] {"soun", "vide", "tmcd", "text", "sbtl", "musi", "mdir", "mdta"}) {
+            boolean metadataHandler = type.equals("mdir") || type.equals("mdta");
             Metadata metadata = new Metadata();
             for (int i = 0; i < 2; i++) {
-                QuickTimeAtomHandler handler = new QuickTimeAtomHandler(metadata);
-                QuickTimeReader.extract(new ByteArrayInputStream(track(type)), handler);
+                readQuickTime(metadataHandler ? meta(type) : track(type), metadata);
             }
             List<Directory> directories = directories(metadata);
             assertEquals(type, 4, directories.size());
@@ -70,7 +70,7 @@ public class ContainerDirectoryHierarchyTest
     {
         byte[] bytes = join(track("vide"), track("soun"));
         Metadata metadata = new Metadata();
-        QuickTimeReader.extract(new ByteArrayInputStream(bytes), new QuickTimeAtomHandler(metadata));
+        readQuickTime(bytes, metadata);
         List<Directory> directories = directories(metadata);
         assertEquals(3, directories.size());
         assertSame(directories.get(0), directories.get(1).getParent());
@@ -88,7 +88,7 @@ public class ContainerDirectoryHierarchyTest
     public void testUnknownHandlersDoNotCreateSelfParents() throws Exception
     {
         Metadata metadata = new Metadata();
-        QuickTimeReader.extract(new ByteArrayInputStream(track("none")), new QuickTimeAtomHandler(metadata));
+        readQuickTime(track("none"), metadata);
         readMp4(track("none"), metadata);
         assertEquals(2, metadata.getDirectoryCount());
         assertNull(metadata.getFirstDirectoryOfType(QuickTimeDirectory.class).getParent());
@@ -96,7 +96,32 @@ public class ContainerDirectoryHierarchyTest
     }
 
     @Test
+    public void testQuickTimeUuidPayloadBelongsToTheFile() throws Exception
+    {
+        Metadata metadata = new Metadata();
+        readQuickTime(xmpUuid(), metadata);
+        List<Directory> directories = directories(metadata);
+        assertEquals(2, directories.size());
+        XmpDirectory xmpDirectory = metadata.getFirstDirectoryOfType(XmpDirectory.class);
+        assertSame(metadata.getFirstDirectoryOfType(QuickTimeDirectory.class), xmpDirectory.getParent());
+        assertEquals("3", xmpDirectory.getXmpProperties().get("xmp:Rating"));
+    }
+
+    @Test
     public void testMp4UuidRetainsNestedXmpParent() throws Exception
+    {
+        Metadata metadata = new Metadata();
+        readMp4(xmpUuid(), metadata);
+        List<Directory> directories = directories(metadata);
+        assertEquals(3, directories.size());
+        Mp4UuidBoxDirectory uuidDirectory = metadata.getFirstDirectoryOfType(Mp4UuidBoxDirectory.class);
+        XmpDirectory xmpDirectory = metadata.getFirstDirectoryOfType(XmpDirectory.class);
+        assertSame(metadata.getFirstDirectoryOfType(Mp4Directory.class), uuidDirectory.getParent());
+        assertSame(uuidDirectory, xmpDirectory.getParent());
+        assertEquals("3", xmpDirectory.getXmpProperties().get("xmp:Rating"));
+    }
+
+    private static byte[] xmpUuid() throws Exception
     {
         byte[] uuid = new byte[] {
             (byte)0xbe, 0x7a, (byte)0xcf, (byte)0xcb, (byte)0x97, (byte)0xa9, 0x42, (byte)0xe8,
@@ -105,15 +130,12 @@ public class ContainerDirectoryHierarchyTest
         byte[] xmp = ("<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
             + "<rdf:Description rdf:about='' xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='3'/>"
             + "</rdf:RDF></x:xmpmeta>").getBytes(StandardCharsets.UTF_8);
-        Metadata metadata = new Metadata();
-        readMp4(box("uuid", join(uuid, xmp)), metadata);
-        List<Directory> directories = directories(metadata);
-        assertEquals(3, directories.size());
-        Mp4UuidBoxDirectory uuidDirectory = metadata.getFirstDirectoryOfType(Mp4UuidBoxDirectory.class);
-        XmpDirectory xmpDirectory = metadata.getFirstDirectoryOfType(XmpDirectory.class);
-        assertSame(metadata.getFirstDirectoryOfType(Mp4Directory.class), uuidDirectory.getParent());
-        assertSame(uuidDirectory, xmpDirectory.getParent());
-        assertEquals("3", xmpDirectory.getXmpProperties().get("xmp:Rating"));
+        return box("uuid", join(uuid, xmp));
+    }
+
+    private static void readQuickTime(byte[] bytes, Metadata metadata) throws Exception
+    {
+        QuickTimeMetadataReader.extract(IsoInput.of(new ByteArrayInputStream(bytes)), metadata);
     }
 
     private static void readMp4(byte[] bytes, Metadata metadata)
@@ -124,8 +146,17 @@ public class ContainerDirectoryHierarchyTest
 
     private static byte[] track(String type) throws Exception
     {
-        byte[] payload = join(new byte[8], type.getBytes(StandardCharsets.US_ASCII), new byte[13]);
-        return box("moov", box("trak", box("mdia", box("hdlr", payload))));
+        return box("moov", box("trak", box("mdia", handler(type))));
+    }
+
+    private static byte[] meta(String type) throws Exception
+    {
+        return box("moov", box("meta", handler(type)));
+    }
+
+    private static byte[] handler(String type) throws Exception
+    {
+        return box("hdlr", join(new byte[8], type.getBytes(StandardCharsets.US_ASCII), new byte[13]));
     }
 
     private static byte[] box(String type, byte[] payload) throws Exception

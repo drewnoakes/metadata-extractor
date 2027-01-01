@@ -23,6 +23,8 @@ import com.drew.imaging.isobmff.IsoBoxContext;
 import com.drew.imaging.isobmff.IsoStandardLayout;
 import com.drew.imaging.isobmff.IsoBoxReader;
 import com.drew.imaging.isobmff.IsoBoxReaders;
+import com.drew.imaging.jpeg.JpegMetadataReader;
+import com.drew.imaging.jpeg.JpegProcessingException;
 import com.drew.lang.ByteArrayReader;
 import com.drew.lang.ByteTrie;
 import com.drew.lang.Charsets;
@@ -35,20 +37,27 @@ import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
+import com.drew.metadata.exif.ExifDirectoryBase;
+import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.exif.ExifReader;
 import com.drew.metadata.iptc.IptcReader;
+import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
 import com.drew.metadata.mp4.Mp4Dictionary;
 import com.drew.metadata.mp4.Mp4Directory;
 import com.drew.metadata.mp4.media.Mp4HintDirectory;
 import com.drew.metadata.mp4.media.Mp4MediaDirectory;
 import com.drew.metadata.mp4.media.Mp4MetaDirectory;
+import com.drew.metadata.mp4.media.Mp4MusicDirectory;
 import com.drew.metadata.mp4.media.Mp4SoundDirectory;
+import com.drew.metadata.mp4.media.Mp4SubtitleDirectory;
 import com.drew.metadata.mp4.media.Mp4TextDirectory;
+import com.drew.metadata.mp4.media.Mp4TimecodeDirectory;
 import com.drew.metadata.mp4.media.Mp4UuidBoxDirectory;
 import com.drew.metadata.mp4.media.Mp4VideoDirectory;
 import com.drew.metadata.photoshop.PhotoshopReader;
 import com.drew.metadata.xmp.XmpReader;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -60,10 +69,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The box layout and readers of MP4 files. The layout is the standard one with QuickTime's
- * deviations; the readers fill
- * {@link Mp4Directory}, one {@link Mp4MediaDirectory} per track, and one
- * {@link Mp4UuidBoxDirectory} per {@code uuid} box.
+ * The box layout and readers of MP4 and QuickTime files. The layout is the standard one with
+ * QuickTime's deviations; the readers fill {@link Mp4Directory}, one {@link Mp4MediaDirectory}
+ * per track, one {@link Mp4UuidBoxDirectory} per {@code uuid} box, one
+ * {@link QuickTimeMetadataDirectory} per {@code meta} with keys or an iTunes-style list.
  */
 final class Mp4Readers
 {
@@ -72,13 +81,20 @@ final class Mp4Readers
     private static final String MEDIA_INFO = MEDIA + "minf/";
     private static final String SAMPLE_TABLE = MEDIA_INFO + "stbl/";
     private static final String[] USER_DATA = {"udta/", "moov/udta/", TRACK + "udta/"};
+    /** Where file-level atoms such as {@code XMP_} and Canon's {@code CNTH} are found. */
+    private static final String[] GENERAL = {"", "udta/", "moov/", "moov/udta/", TRACK, TRACK + "udta/", MEDIA, "moov/meta/", "moov/udta/meta/", TRACK + "meta/"};
+    /** Where a {@code meta} with keys or an iTunes-style list can be. */
+    private static final String[] META = {"meta/", "udta/meta/", "moov/meta/", "moov/udta/meta/", TRACK + "meta/", TRACK + "udta/meta/"};
+
+    private static final String HANDLER_METADATA_DIRECTORY = "mdir";
+    private static final String HANDLER_METADATA_DATA = "mdta";
 
     private Mp4Readers() {}
 
     /**
-     * The standard layout, with QuickTime's {@code meta} in {@code moov} and {@code trak}, which
-     * has no FullBox header (the standard one, which has, is told apart by its first four
-     * bytes: version and flags are 0, the size of a first child box is not), its {@code keys},
+     * The standard layout, with QuickTime's {@code meta}, which has no FullBox header (the
+     * standard one, which has, is told apart by its first four bytes wherever it is: version and
+     * flags are 0, the size of a first child box is not), its {@code keys},
      * which has a FullBox header plus an entry count, and its sound
      * descriptions of version 1 and 2, which have 16 and 36 more bytes before their boxes than
      * an audio sample entry, in a {@code stsd} of version 0.
@@ -92,7 +108,7 @@ final class Mp4Readers
             IsoBoxContext parent = box.parent();
             String parentType = parent == null || parent.parent() == null ? "" : parent.box().type;
             SequentialReader payload = box.payload();
-            if (type.equals("meta") && (parentType.equals("moov") || parentType.equals("trak"))) {
+            if (type.equals("meta")) {
                 long size = box.box().payloadSize;
                 if (size != -1 && size < 8)
                     return false;
@@ -223,15 +239,24 @@ final class Mp4Readers
             @Override
             public void read(@NotNull IsoBoxContext box)
             {
-                Mp4MediaDirectory media = mediaDirectory(IsoStandardLayout.handlerType(box));
+                final Mp4MediaDirectory media = mediaDirectory(IsoStandardLayout.handlerType(box));
                 if (media == null)
                     return;
-                MediaHeader header = box.get(MediaHeader.class);
-                if (header != null)
-                    header.apply(media);
                 setParent(media, box);
                 box.metadata().addDirectory(media);
-                box.parent().put(Mp4MediaDirectory.class, media);
+                IsoBoxContext mdia = box.parent();
+                mdia.put(Mp4MediaDirectory.class, media);
+                // the track's own 'mdhd' dates it, whichever of the two comes first
+                mdia.whenDone(new IsoBoxReaders.Callback()
+                {
+                    @Override
+                    public void read(@NotNull IsoBoxContext done)
+                    {
+                        MediaHeader header = done.get(MediaHeader.class);
+                        if (header != null)
+                            header.apply(media);
+                    }
+                });
             }
         }, MEDIA + "hdlr"),
         on(new IsoBoxReaders.Callback()
@@ -241,7 +266,7 @@ final class Mp4Readers
             {
                 readMediaInformation(box);
             }
-        }, MEDIA_INFO + "vmhd", MEDIA_INFO + "smhd", MEDIA_INFO + "hmhd"),
+        }, MEDIA_INFO + "vmhd", MEDIA_INFO + "smhd", MEDIA_INFO + "hmhd", MEDIA_INFO + "gmhd/tmcd/tcmi", MEDIA_INFO + "gmhd/tcmi"),
         on(new IsoBoxReaders.Callback()
         {
             @Override
@@ -264,7 +289,7 @@ final class Mp4Readers
             @Override
             public void read(@NotNull IsoBoxContext box) throws IOException
             {
-                readTimeToSample(box.payload(), box.get(Mp4MediaDirectory.class), box.get(MediaHeader.class));
+                readTimeToSample(box);
             }
         }, SAMPLE_TABLE + "stts"),
         on(new IsoBoxReaders.Callback()
@@ -275,7 +300,55 @@ final class Mp4Readers
                 readUuid(box);
             }
         }, "uuid", "moov/uuid", TRACK + "uuid"),
+        on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                new XmpReader().extract(box.payloadBytes(), box.metadata(), directory(box));
+            }
+        }, paths(GENERAL, "XMP_")),
+        on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                readCanonThumbnail(box);
+            }
+        }, paths(GENERAL, "CNTH")),
+        on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                readMetadataHandler(box);
+            }
+        }, paths(META, "hdlr")),
+        on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                readKeys(box);
+            }
+        }, paths(META, "keys")),
+        on(new IsoBoxReaders.Callback()
+        {
+            @Override
+            public void read(@NotNull IsoBoxContext box) throws IOException
+            {
+                readData(box);
+            }
+        }, paths(META, "ilst/*/data")),
         USER_DATA_READER));
+
+    private static String[] paths(String[] prefixes, String type)
+    {
+        String[] paths = new String[prefixes.length];
+        for (int i = 0; i < prefixes.length; i++)
+            paths[i] = prefixes[i] + type;
+        return paths;
+    }
 
     private static IsoBoxReader on(IsoBoxReaders.Callback callback, String... paths)
     {
@@ -326,7 +399,13 @@ final class Mp4Readers
         int[] matrix = new int[9];
         for (int i = 0; i < 9; i++)
             matrix[i] = reader.getInt32();
-        reader.skip(24);
+        // pre-defined in ISO/IEC 14496-12; QuickTime's preview, poster, selection and current times
+        long previewTime = reader.getUInt32();
+        long previewDuration = reader.getUInt32();
+        long posterTime = reader.getUInt32();
+        long selectionTime = reader.getUInt32();
+        long selectionDuration = reader.getUInt32();
+        long currentTime = reader.getUInt32();
         long nextTrackID = reader.getUInt32();
 
         directory.setDate(Mp4Directory.TAG_CREATION_TIME, DateUtil.get1Jan1904EpochDate(creationTime));
@@ -336,7 +415,13 @@ final class Mp4Readers
         directory.setRational(Mp4Directory.TAG_DURATION_SECONDS, new Rational(duration, timescale));
         directory.setIntArray(Mp4Directory.TAG_TRANSFORMATION_MATRIX, matrix);
         directory.setDouble(Mp4Directory.TAG_PREFERRED_RATE, ((rate & 0xFFFF0000) >> 16) + (rate & 0x0000FFFF) / Math.pow(2, 4));
-        directory.setDouble(Mp4Directory.TAG_PREFERRED_VOLUME, ((volume & 0xFF00) >> 8) + (volume & 0x00FF) / Math.pow(2, 2));
+        directory.setDouble(Mp4Directory.TAG_PREFERRED_VOLUME, volume / 256.0);
+        directory.setLong(Mp4Directory.TAG_PREVIEW_TIME, previewTime);
+        directory.setLong(Mp4Directory.TAG_PREVIEW_DURATION, previewDuration);
+        directory.setLong(Mp4Directory.TAG_POSTER_TIME, posterTime);
+        directory.setLong(Mp4Directory.TAG_SELECTION_TIME, selectionTime);
+        directory.setLong(Mp4Directory.TAG_SELECTION_DURATION, selectionDuration);
+        directory.setLong(Mp4Directory.TAG_CURRENT_TIME, currentTime);
         directory.setLong(Mp4Directory.TAG_NEXT_TRACK_ID, nextTrackID);
     }
 
@@ -371,6 +456,12 @@ final class Mp4Readers
             return new Mp4TextDirectory();
         if ("meta".equals(handlerType))
             return new Mp4MetaDirectory();
+        if ("tmcd".equals(handlerType))
+            return new Mp4TimecodeDirectory();
+        if ("sbtl".equals(handlerType))
+            return new Mp4SubtitleDirectory();
+        if ("musi".equals(handlerType))
+            return new Mp4MusicDirectory();
         return null;
     }
 
@@ -379,7 +470,19 @@ final class Mp4Readers
         Mp4MediaDirectory media = box.get(Mp4MediaDirectory.class);
         SequentialReader reader = box.payload();
         String type = box.box().type;
-        if (media instanceof Mp4VideoDirectory && type.equals("vmhd")) {
+        if (media instanceof Mp4TimecodeDirectory && type.equals("tcmi")) {
+            // QuickTime File Format: timecode media information atom
+            reader.skip(4);
+            media.setInt(Mp4TimecodeDirectory.TAG_TEXT_FONT, reader.getInt16());
+            String face = fontFace(reader.getInt16());
+            if (face != null)
+                media.setString(Mp4TimecodeDirectory.TAG_TEXT_FACE, face);
+            media.setInt(Mp4TimecodeDirectory.TAG_TEXT_SIZE, reader.getInt16());
+            reader.skip(2);
+            media.setIntArray(Mp4TimecodeDirectory.TAG_TEXT_COLOR, new int[] {reader.getUInt16(), reader.getUInt16(), reader.getUInt16()});
+            media.setIntArray(Mp4TimecodeDirectory.TAG_BACKGROUND_COLOR, new int[] {reader.getUInt16(), reader.getUInt16(), reader.getUInt16()});
+            media.setString(Mp4TimecodeDirectory.TAG_FONT_NAME, reader.getString(reader.getUInt8()));
+        } else if (media instanceof Mp4VideoDirectory && type.equals("vmhd")) {
             // ISO/IED 14496-12:2015 pg.155
             reader.skip(4);
             int graphicsMode = reader.getUInt16();
@@ -400,9 +503,25 @@ final class Mp4Readers
         }
     }
 
+    /** The QuickTime style of a font face value, or {@code null} for plain. */
+    @Nullable
+    private static String fontFace(int face)
+    {
+        switch (face) {
+            case 0x0001: return "Bold";
+            case 0x0002: return "Italic";
+            case 0x0004: return "Underline";
+            case 0x0008: return "Outline";
+            case 0x0010: return "Shadow";
+            case 0x0020: return "Condense";
+            case 0x0040: return "Extend";
+            default: return null;
+        }
+    }
+
     /**
      * Reads the first entry of a track's {@code stsd}: whether it is protected, for any kind of
-     * track, and the fields of a sound or video entry.
+     * track, and the fields of the kinds of track with a directory of their own.
      */
     private static void readSampleDescription(@NotNull IsoBoxContext box) throws IOException
     {
@@ -415,16 +534,38 @@ final class Mp4Readers
         SequentialReader reader = box.payload();
         // ISO/IED 14496-12:2015 pg.33: version and flags, entry count, entry size, format
         reader.skip(4);
-        long entryCount = reader.getUInt32();
-        if (!soundOrVideo && entryCount == 0)
+        if (reader.getUInt32() == 0)
             return;
         reader.skip(4);
         String format = reader.getString(4, Charsets.ISO_8859_1);
         if (PROTECTED_FORMATS.contains(format))
             media.setString(Mp4MediaDirectory.TAG_PROTECTION_SCHEME, format);
-        if (!soundOrVideo)
+        if (media instanceof Mp4MetaDirectory || media instanceof Mp4HintDirectory || media instanceof Mp4MusicDirectory)
             return;
         reader.skip(8);
+        // QuickTime's descriptions of text, subtitle and timecode entries; other formats of these tracks have other fields
+        if (media instanceof Mp4TextDirectory) {
+            if (format.equals("text"))
+                readTextSampleEntry(reader, (Mp4TextDirectory) media);
+            return;
+        }
+        if (media instanceof Mp4SubtitleDirectory) {
+            if (format.equals("tx3g"))
+                readSubtitleSampleEntry(reader, (Mp4SubtitleDirectory) media);
+            return;
+        }
+        if (media instanceof Mp4TimecodeDirectory) {
+            if (!format.equals("tmcd"))
+                return;
+            // QuickTime File Format: timecode sample description, after 4 reserved bytes
+            reader.skip(4);
+            int flags = reader.getInt32();
+            media.setBoolean(Mp4TimecodeDirectory.TAG_DROP_FRAME, (flags & 0x0001) != 0);
+            media.setBoolean(Mp4TimecodeDirectory.TAG_24_HOUR_MAX, (flags & 0x0002) != 0);
+            media.setBoolean(Mp4TimecodeDirectory.TAG_NEGATIVE_TIMES_OK, (flags & 0x0004) != 0);
+            media.setBoolean(Mp4TimecodeDirectory.TAG_COUNTER, (flags & 0x0008) != 0);
+            return;
+        }
         if (media instanceof Mp4SoundDirectory) {
             // ISO/IED 14496-12:2015 pg.161
             reader.skip(8);
@@ -436,8 +577,11 @@ final class Mp4Readers
             media.setInt(Mp4SoundDirectory.TAG_AUDIO_SAMPLE_SIZE, sampleSize);
             return;
         }
-        // ISO/IED 14496-12:2015 pg.156
-        reader.skip(16);
+        // ISO/IED 14496-12:2015 pg.156; the pre-defined fields are QuickTime's vendor, qualities and color table
+        reader.skip(4);
+        String vendor = reader.getString(4);
+        long temporalQuality = reader.getUInt32();
+        long spatialQuality = reader.getUInt32();
         int width = reader.getUInt16();
         int height = reader.getUInt16();
         long horizontalResolution = reader.getUInt32();
@@ -445,6 +589,10 @@ final class Mp4Readers
         reader.skip(6);
         String compressorName = reader.getString(32).trim();
         int depth = reader.getUInt16();
+        int colorTable = reader.getInt16();
+        Mp4Dictionary.setLookup(Mp4VideoDirectory.TAG_VENDOR, vendor, media);
+        media.setLong(Mp4VideoDirectory.TAG_TEMPORAL_QUALITY, temporalQuality);
+        media.setLong(Mp4VideoDirectory.TAG_SPATIAL_QUALITY, spatialQuality);
         Mp4Dictionary.setLookup(Mp4VideoDirectory.TAG_COMPRESSION_TYPE, format, media);
         media.setString(Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW, format);
         media.setInt(Mp4VideoDirectory.TAG_WIDTH, width);
@@ -452,8 +600,64 @@ final class Mp4Readers
         if (!compressorName.isEmpty())
             media.setString(Mp4VideoDirectory.TAG_COMPRESSOR_NAME, compressorName);
         media.setInt(Mp4VideoDirectory.TAG_DEPTH, depth);
+        media.setInt(Mp4VideoDirectory.TAG_COLOR_TABLE, colorTable);
         media.setDouble(Mp4VideoDirectory.TAG_HORIZONTAL_RESOLUTION, fixedPoint(horizontalResolution));
         media.setDouble(Mp4VideoDirectory.TAG_VERTICAL_RESOLUTION, fixedPoint(verticalResolution));
+    }
+
+    /** QuickTime File Format: text sample description. */
+    private static void readTextSampleEntry(@NotNull SequentialReader reader, @NotNull Mp4TextDirectory text) throws IOException
+    {
+        int displayFlags = reader.getInt32();
+        int justification = reader.getInt32();
+        text.setBoolean(Mp4TextDirectory.TAG_AUTO_SCALE, (displayFlags & 0x0002) != 0);
+        text.setBoolean(Mp4TextDirectory.TAG_MOVIE_BACKGROUND_COLOR, (displayFlags & 0x0008) != 0);
+        text.setBoolean(Mp4TextDirectory.TAG_SCROLL_IN, (displayFlags & 0x0020) != 0);
+        text.setBoolean(Mp4TextDirectory.TAG_SCROLL_OUT, (displayFlags & 0x0040) != 0);
+        text.setString(Mp4TextDirectory.TAG_HORIZONTAL_SCROLL, (displayFlags & 0x0080) != 0 ? "Horizontal" : "Vertical");
+        text.setString(Mp4TextDirectory.TAG_REVERSE_SCROLL, (displayFlags & 0x0100) != 0 ? "Reverse" : "Normal");
+        text.setBoolean(Mp4TextDirectory.TAG_CONTINUOUS_SCROLL, (displayFlags & 0x0200) != 0);
+        text.setBoolean(Mp4TextDirectory.TAG_DROP_SHADOW, (displayFlags & 0x1000) != 0);
+        text.setBoolean(Mp4TextDirectory.TAG_ANTI_ALIAS, (displayFlags & 0x2000) != 0);
+        text.setBoolean(Mp4TextDirectory.TAG_KEY_TEXT, (displayFlags & 0x4000) != 0);
+        if (justification == 0)
+            text.setString(Mp4TextDirectory.TAG_JUSTIFICATION, "Left");
+        else if (justification == 1)
+            text.setString(Mp4TextDirectory.TAG_JUSTIFICATION, "Center");
+        else if (justification == -1)
+            text.setString(Mp4TextDirectory.TAG_JUSTIFICATION, "Right");
+        text.setIntArray(Mp4TextDirectory.TAG_BACKGROUND_COLOR, new int[] {reader.getUInt16(), reader.getUInt16(), reader.getUInt16()});
+        text.setLong(Mp4TextDirectory.TAG_DEFAULT_TEXT_BOX, reader.getInt64());
+        reader.skip(8);
+        text.setInt(Mp4TextDirectory.TAG_FONT_NUMBER, reader.getUInt16());
+        String face = fontFace(reader.getUInt16());
+        if (face != null)
+            text.setString(Mp4TextDirectory.TAG_FONT_FACE, face);
+        reader.skip(3);
+        text.setIntArray(Mp4TextDirectory.TAG_FOREGROUND_COLOR, new int[] {reader.getUInt16(), reader.getUInt16(), reader.getUInt16()});
+        text.setString(Mp4TextDirectory.TAG_NAME, reader.getString(reader.getUInt8()));
+    }
+
+    /** QuickTime File Format: subtitle sample description; its {@code ftab} is not read. */
+    private static void readSubtitleSampleEntry(@NotNull SequentialReader reader, @NotNull Mp4SubtitleDirectory subtitle) throws IOException
+    {
+        int displayFlags = reader.getInt32();
+        reader.skip(6);
+        long defaultTextBox = reader.getInt64();
+        reader.skip(4);
+        int fontIdentifier = reader.getInt16();
+        int fontFace = reader.getInt8();
+        int fontSize = reader.getInt8();
+        subtitle.setBoolean(Mp4SubtitleDirectory.TAG_VERTICAL_PLACEMENT, (displayFlags & 0x20000000) != 0);
+        subtitle.setBoolean(Mp4SubtitleDirectory.TAG_SOME_SAMPLES_FORCED, (displayFlags & 0x40000000) != 0);
+        subtitle.setBoolean(Mp4SubtitleDirectory.TAG_ALL_SAMPLES_FORCED, (displayFlags & 0xC0000000) == 0xC0000000);
+        subtitle.setLong(Mp4SubtitleDirectory.TAG_DEFAULT_TEXT_BOX, defaultTextBox);
+        subtitle.setInt(Mp4SubtitleDirectory.TAG_FONT_IDENTIFIER, fontIdentifier);
+        String face = fontFace(fontFace);
+        if (face != null && fontFace <= 0x0004)
+            subtitle.setString(Mp4SubtitleDirectory.TAG_FONT_FACE, face);
+        subtitle.setInt(Mp4SubtitleDirectory.TAG_FONT_SIZE, fontSize);
+        subtitle.setIntArray(Mp4SubtitleDirectory.TAG_FOREGROUND_COLOR, new int[] {reader.getUInt8(), reader.getUInt8(), reader.getUInt8(), reader.getUInt8()});
     }
 
     /** Sample entry types of protected tracks, whose original format is in {@code sinf/frma}. */
@@ -600,28 +804,192 @@ final class Mp4Readers
         return ((value & 0xFFFF0000) >> 16) + (value & 0xFFFF) / Math.pow(2, 4);
     }
 
-    /** The sample rate of a sound track and the frame rate of a video track. */
-    private static void readTimeToSample(@NotNull SequentialReader reader, @Nullable Mp4MediaDirectory media,
-                                         @Nullable MediaHeader header) throws IOException
+    /**
+     * The sample rate of a sound track, the frame rate of a video track, and the sample count of
+     * a timed metadata track. The frame rate is the average over the media's duration, as
+     * ExifTool and ffprobe report it; the most common sample duration would misstate tracks
+     * timed in milliseconds, where 30 frames a second alternate between 33 and 34.
+     */
+    private static void readTimeToSample(@NotNull IsoBoxContext box) throws IOException
     {
-        if (!(media instanceof Mp4SoundDirectory) && !(media instanceof Mp4VideoDirectory))
-            return;
+        Mp4MediaDirectory media = box.get(Mp4MediaDirectory.class);
+        MediaHeader header = box.get(MediaHeader.class);
+        SequentialReader reader = box.payload();
         // ISO/IED 14496-12:2015 pg.37
         reader.skip(4);
-        long entryCount = reader.getUInt32();
+        long entryCount = Math.min(reader.getUInt32(), (box.box().payloadSize - 8) / 8);
         if (media instanceof Mp4SoundDirectory) {
-            reader.skip(entryCount * 8);
             if (header != null && header.timeScale != null)
                 media.setDouble(Mp4SoundDirectory.TAG_AUDIO_SAMPLE_RATE, header.timeScale);
             return;
         }
+        if (!(media instanceof Mp4VideoDirectory) || header == null || header.timeScale == null || header.duration == null)
+            return;
         float sampleCount = 0;
-        for (int i = 0; i < entryCount; i++) {
+        for (long i = 0; i < entryCount; i++) {
             sampleCount += reader.getUInt32();
             reader.skip(4);
         }
-        if (header != null && header.timeScale != null && header.duration != null)
+        if (sampleCount > 0 && header.duration > 0)
             media.setFloat(Mp4VideoDirectory.TAG_FRAME_RATE, (float) header.timeScale / ((float) header.duration / sampleCount));
+    }
+
+    /**
+     * Canon's {@code CNTH} holds a {@code CNDA} atom with an Exif JPEG thumbnail; its date and
+     * time go to {@link Mp4Directory#TAG_CANON_THUMBNAIL_DATE_TIME}.
+     */
+    private static void readCanonThumbnail(@NotNull IsoBoxContext box) throws IOException
+    {
+        SequentialReader payload = box.payload();
+        long size = payload.getUInt32();
+        if (size == 0) // Canon ends the atom before with a 32-bit zero
+            size = payload.getUInt32();
+        String type = payload.getString(4);
+        int header = 8;
+        if (size == 1) {
+            size = payload.getInt64();
+            header = 16;
+        }
+        long remaining = box.box().payloadSize - payload.getPosition();
+        if (!type.equals("CNDA") || size < header)
+            return;
+        byte[] jpeg = payload.getBytes((int) Math.min(size - header, remaining));
+        Metadata thumbnail;
+        try {
+            thumbnail = JpegMetadataReader.readMetadata(new ByteArrayInputStream(jpeg), Collections.singletonList(new ExifReader()));
+        } catch (JpegProcessingException e) {
+            return;
+        }
+        ExifIFD0Directory exif = thumbnail.getFirstDirectoryOfType(ExifIFD0Directory.class);
+        String dateTime = exif == null ? null : exif.getDescription(ExifDirectoryBase.TAG_DATETIME);
+        if (dateTime != null)
+            directory(box).setString(Mp4Directory.TAG_CANON_THUMBNAIL_DATE_TIME, dateTime);
+    }
+
+    /** The directory a {@code meta}'s {@code hdlr} chose for the rest of it, and the keys of its values. */
+    private static final class Meta
+    {
+        @NotNull
+        final String handler;
+        @NotNull
+        final QuickTimeMetadataDirectory directory;
+        final List<String> keys = new ArrayList<String>();
+
+        Meta(@NotNull String handler, @NotNull QuickTimeMetadataDirectory directory)
+        {
+            this.handler = handler;
+            this.directory = directory;
+        }
+    }
+
+    /** {@code meta/hdlr}: {@code mdta} values are named by {@code keys}, {@code mdir} values by their list atom's type. */
+    private static void readMetadataHandler(@NotNull IsoBoxContext box) throws IOException
+    {
+        SequentialReader payload = box.payload();
+        payload.skip(8);
+        String componentSubtype = payload.getString(4);
+        if (!componentSubtype.equals(HANDLER_METADATA_DIRECTORY) && !componentSubtype.equals(HANDLER_METADATA_DATA))
+            return;
+        QuickTimeMetadataDirectory directory = new QuickTimeMetadataDirectory();
+        setParent(directory, box);
+        box.metadata().addDirectory(directory);
+        box.parent().put(Meta.class, new Meta(componentSubtype, directory));
+    }
+
+    private static void readKeys(@NotNull IsoBoxContext box) throws IOException
+    {
+        Meta meta = box.get(Meta.class);
+        if (meta == null || !meta.handler.equals(HANDLER_METADATA_DATA))
+            return;
+        SequentialReader reader = box.payload();
+        // Version 1-byte and Flags 3-bytes
+        reader.skip(4);
+        int entryCount = reader.getInt32();
+        for (int i = 0; i < entryCount; i++) {
+            int keySize = reader.getInt32();
+            if (keySize < 8) {
+                meta.directory.addError("Key size too small: " + keySize);
+                break;
+            }
+            reader.skip(4); // key namespace
+            meta.keys.add(reader.getString(keySize - 8, "UTF-8"));
+        }
+    }
+
+    private static void readData(@NotNull IsoBoxContext box) throws IOException
+    {
+        Meta meta = box.get(Meta.class);
+        if (meta == null)
+            return;
+        IsoBoxContext entry = box.parent();
+        String key;
+        if (meta.handler.equals(HANDLER_METADATA_DATA)) {
+            // the entry's type is the 1-based index into 'keys', as a 32-bit integer
+            int index = entry.box().typeCode;
+            if (index < 1 || index > meta.keys.size())
+                return;
+            key = meta.keys.get(index - 1);
+        } else {
+            key = entry.box().type;
+        }
+        Integer tag = QuickTimeMetadataDirectory.getTagType(key);
+        long payloadSize = box.box().payloadSize;
+        if (tag == null || payloadSize < 8)
+            return;
+        SequentialReader reader = box.payload();
+        long length = payloadSize - 8;
+        if (meta.handler.equals(HANDLER_METADATA_DIRECTORY)) {
+            // 4 bytes: type indicator, 4 bytes: locale indicator
+            reader.skip(8);
+            meta.directory.setString(tag, new String(box.payloadBytes()));
+            return;
+        }
+        int type = reader.getInt32();
+        // 4 bytes: locale indicator
+        reader.skip(4);
+        switch (type) {
+            case 1:
+                meta.directory.setString(tag, new String(box.payloadBytes(), Charsets.UTF_8));
+                break;
+            case 13:
+            case 14:
+            case 27:
+                meta.directory.setByteArray(tag, box.payloadBytes());
+                break;
+            case 21:
+                if (length == 8) {
+                    meta.directory.setLong(tag, reader.getInt64());
+                    break;
+                }
+                if (length < 1 || length > 4) {
+                    meta.directory.addError("Invalid signed integer size: " + length);
+                    break;
+                }
+                int signed = reader.getInt8();
+                for (int i = 1; i < length; i++)
+                    signed = (signed << 8) | reader.getUInt8();
+                meta.directory.setInt(tag, signed);
+                break;
+            case 22:
+                if (length > 4) {
+                    meta.directory.addError("Integer size too large: " + length);
+                    break;
+                }
+                int integer = 0;
+                for (int i = 0; i < length; i++)
+                    integer = (integer << 8) | reader.getUInt8();
+                meta.directory.setInt(tag, integer);
+                break;
+            case 23:
+                meta.directory.setFloat(tag, reader.getFloat32());
+                break;
+            case 30:
+                ByteBuffer bytes = ByteBuffer.wrap(box.payloadBytes());
+                int[] value = new int[bytes.remaining() / 4];
+                bytes.asIntBuffer().get(value);
+                meta.directory.setIntArray(tag, value);
+                break;
+        }
     }
 
     /** ISO 6709 Annex H: latitude, longitude and an optional altitude, each signed; the string ends with a slash. */
@@ -777,8 +1145,10 @@ final class Mp4Readers
             header.timeScale = version == 1 ? (long) reader.getInt32() : reader.getUInt32();
             header.duration = version == 1 ? reader.getInt64() : reader.getUInt32();
             int bits = reader.getInt16();
-            header.language = new String(new char[] {
-                (char) (((bits & 0x7C00) >> 10) + 0x60), (char) (((bits & 0x03E0) >> 5) + 0x60), (char) ((bits & 0x001F) + 0x60)});
+            // three 5-bit letters, each offset by 0x60; all zero is no language, which some QuickTime files write
+            if ((bits & 0x7FFF) != 0)
+                header.language = new String(new char[] {
+                    (char) (((bits & 0x7C00) >> 10) + 0x60), (char) (((bits & 0x03E0) >> 5) + 0x60), (char) ((bits & 0x001F) + 0x60)});
             return header;
         }
 
@@ -786,7 +1156,8 @@ final class Mp4Readers
         {
             directory.setDate(Mp4MediaDirectory.TAG_CREATION_TIME, DateUtil.get1Jan1904EpochDate(creationTime));
             directory.setDate(Mp4MediaDirectory.TAG_MODIFICATION_TIME, DateUtil.get1Jan1904EpochDate(modificationTime));
-            directory.setString(Mp4MediaDirectory.TAG_LANGUAGE_CODE, language);
+            if (language != null)
+                directory.setString(Mp4MediaDirectory.TAG_LANGUAGE_CODE, language);
         }
     }
 }
