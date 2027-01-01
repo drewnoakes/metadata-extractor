@@ -429,10 +429,10 @@ public class ExifTiffHandler extends DirectoryTiffHandler
      * Some cameras incorrectly write makernote offsets that should be relative to the TIFF
      * header but are instead relative to the makernote's own start (or vice versa).
      * <p>
-     * The detection works by finding the minimum raw offset among external data tags, and
+     * The detection works by finding the minimum raw offset among readable external data tags, and
      * comparing it to the expected minimum (the position right after the IFD structure)
      * for each candidate base. The candidate whose expected minimum is closest to the
-     * observed minimum is preferred.
+     * observed minimum is preferred, unless switching bases would make a tag unreadable.
      *
      * @param ifdOffset     the offset within the reader where the IFD starts
      * @param standardBase  the standard base offset (the TIFF header offset)
@@ -445,11 +445,12 @@ public class ExifTiffHandler extends DirectoryTiffHandler
     {
         assert (_currentDirectory != null);
 
-        if (standardBase == makernoteBase) {
+        if (standardBase == makernoteBase || ifdOffset < 0) {
             return standardBase;
         }
 
-        if (ifdOffset < 0 || ifdOffset + 2 > reader.getLength()) {
+        final long readerLength = Math.min(reader.getLength(), (long) Integer.MAX_VALUE + 1);
+        if (ifdOffset + 2L > readerLength) {
             return standardBase;
         }
 
@@ -458,26 +459,43 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             return standardBase;
         }
 
-        // External data immediately follows the IFD structure:
+        // External data often follows the IFD structure:
         // 2 bytes for tag count + 12 bytes per entry + 4 bytes for next-IFD pointer
-        final int ifdDataStart = ifdOffset + 2 + (12 * dirTagCount) + 4;
+        final long ifdEnd = ifdOffset + 2L + 12 * dirTagCount + 4;
+        if (ifdEnd > readerLength) {
+            return standardBase;
+        }
 
-        // Find the minimum raw offset value among tags with external data
         long minRawOffset = Long.MAX_VALUE;
-        for (int i = 0; i < Math.min(dirTagCount, 30); i++) {
+        for (int i = 0; i < dirTagCount; i++) {
             final int tagOffset = ifdOffset + 2 + 12 * i;
-            if (tagOffset + 12 > reader.getLength()) break;
             final int formatCode = reader.getUInt16(tagOffset + 2);
             final TiffDataFormat format = TiffDataFormat.fromTiffFormatCode(formatCode);
-            if (format == null) continue;
             final long componentCount = reader.getUInt32(tagOffset + 4);
-            final long byteCount = componentCount * format.getComponentSizeBytes();
-            if (byteCount > 4) {
-                final long rawOffset = reader.getUInt32(tagOffset + 8);
-                if (rawOffset < minRawOffset) {
-                    minRawOffset = rawOffset;
+            final long byteCount;
+            if (format == null) {
+                Long customByteCount = tryCustomProcessFormat(reader.getUInt16(tagOffset), formatCode, componentCount);
+                if (customByteCount == null) {
+                    continue;
                 }
+                byteCount = customByteCount;
+            } else {
+                byteCount = componentCount * format.getComponentSizeBytes();
             }
+            if (byteCount <= 4 || byteCount > Integer.MAX_VALUE) {
+                continue;
+            }
+
+            final long rawOffset = reader.getUInt32(tagOffset + 8);
+            final long makernoteValueOffset = makernoteBase + rawOffset;
+            if (makernoteValueOffset < 0 || makernoteValueOffset + byteCount > readerLength) {
+                final long standardValueOffset = standardBase + rawOffset;
+                if (standardValueOffset >= 0 && standardValueOffset + byteCount <= readerLength) {
+                    return standardBase;
+                }
+                continue;
+            }
+            minRawOffset = Math.min(minRawOffset, rawOffset);
         }
 
         if (minRawOffset == Long.MAX_VALUE) {
@@ -485,10 +503,10 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             return standardBase;
         }
 
-        // The expected minimum relative offset for external data is (ifdDataStart - base).
+        // The expected minimum relative offset for external data is (ifdEnd - base).
         // Pick the base whose expected minimum is closest to the actual minimum.
-        final long expectedForStandard  = (long) ifdDataStart - standardBase;
-        final long expectedForMakernote = (long) ifdDataStart - makernoteBase;
+        final long expectedForStandard  = ifdEnd - standardBase;
+        final long expectedForMakernote = ifdEnd - makernoteBase;
         final long diffStandard  = Math.abs(minRawOffset - expectedForStandard);
         final long diffMakernote = Math.abs(minRawOffset - expectedForMakernote);
 
