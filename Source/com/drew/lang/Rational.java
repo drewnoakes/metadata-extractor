@@ -314,31 +314,32 @@ public class Rational extends java.lang.Number implements Comparable<Rational>, 
         long n = _numerator;
         long d = _denominator;
 
-        if (d < 0) {
+        if (n == 0)
+            return new Rational(0, 1);
+
+        long gcd = GCD(n, d);
+        n /= gcd;
+        d /= gcd;
+
+        // Long.MIN_VALUE has no positive counterpart, so its sign cannot be moved
+        if (d < 0 && d != Long.MIN_VALUE && n != Long.MIN_VALUE) {
             n = -n;
             d = -d;
         }
 
-        long gcd = GCD(n, d);
-
-        return new Rational(n / gcd, d / gcd);
+        return new Rational(n, d);
     }
 
     private static long GCD(long a, long b)
     {
-        if (a < 0)
-            a = -a;
-        if (b < 0)
-            b = -b;
-
-        while (a != 0 && b != 0)
+        // Operands keep their signs: negating Long.MIN_VALUE gives Long.MIN_VALUE.
+        while (b != 0)
         {
-            if (a > b)
-                a %= b;
-            else
-                b %= a;
+            long remainder = a % b;
+            a = b;
+            b = remainder;
         }
 
-        return a == 0 ? b : a;
+        return Math.abs(a);
     }
 }

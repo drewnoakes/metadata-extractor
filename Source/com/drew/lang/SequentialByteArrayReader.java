@@ -69,12 +69,8 @@ public class SequentialByteArrayReader extends SequentialReader
     @Override
     public byte[] getBytes(int count) throws IOException
     {
-        if (count < 0) {
-            throw new IllegalArgumentException("Requested byte count must not be negative");
-        }
-        if ((long)_index + count > _bytes.length) {
-            throw new EOFException("End of data reached.");
-        }
+        validateCount(count);
+        validateAvailableBytes(count);
 
         byte[] bytes = new byte[count];
         System.arraycopy(_bytes, _index, bytes, 0, count);
@@ -95,18 +91,18 @@ public class SequentialByteArrayReader extends SequentialReader
     @Override
     public void getBytes(@NotNull byte[] buffer, int offset, int count) throws IOException
     {
-        if (count < 0) {
-            throw new IllegalArgumentException("Requested byte count must not be negative");
-        }
-        if (offset < 0) {
-            throw new IllegalArgumentException("Buffer offset must not be negative");
-        }
-        if ((long)_index + count > _bytes.length) {
-            throw new EOFException("End of data reached.");
-        }
+        validateBufferRange(buffer.length, offset, count);
+        validateAvailableBytes(count);
 
         System.arraycopy(_bytes, _index, buffer, offset, count);
         _index += count;
+    }
+
+    private void validateAvailableBytes(int count) throws EOFException
+    {
+        if ((long)_index + count > _bytes.length) {
+            throw new EOFException("End of data reached.");
+        }
     }
 
     @Override

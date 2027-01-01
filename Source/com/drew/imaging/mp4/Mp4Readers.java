@@ -83,9 +83,9 @@ final class Mp4Readers
     private static final String SAMPLE_TABLE = MEDIA_INFO + "stbl/";
     private static final String[] USER_DATA = {"udta/", "moov/udta/", TRACK + "udta/"};
     /** Where file-level atoms such as {@code XMP_} and Canon's {@code CNTH} are found. */
-    private static final String[] GENERAL = {"", "moov/", "moov/udta/", TRACK, TRACK + "udta/", MEDIA, "moov/meta/", "moov/udta/meta/", TRACK + "meta/"};
+    private static final String[] GENERAL = {"", "udta/", "moov/", "moov/udta/", TRACK, TRACK + "udta/", MEDIA, "moov/meta/", "moov/udta/meta/", TRACK + "meta/"};
     /** Where a {@code meta} with keys or an iTunes-style list can be. */
-    private static final String[] META = {"meta/", "moov/meta/", "moov/udta/meta/", TRACK + "meta/", TRACK + "udta/meta/"};
+    private static final String[] META = {"meta/", "udta/meta/", "moov/meta/", "moov/udta/meta/", TRACK + "meta/", TRACK + "udta/meta/"};
 
     private static final String HANDLER_METADATA_DIRECTORY = "mdir";
     private static final String HANDLER_METADATA_DATA = "mdta";
@@ -416,7 +416,7 @@ final class Mp4Readers
         directory.setRational(Mp4Directory.TAG_DURATION_SECONDS, new Rational(duration, timescale));
         directory.setIntArray(Mp4Directory.TAG_TRANSFORMATION_MATRIX, matrix);
         directory.setDouble(Mp4Directory.TAG_PREFERRED_RATE, ((rate & 0xFFFF0000) >> 16) + (rate & 0x0000FFFF) / Math.pow(2, 4));
-        directory.setDouble(Mp4Directory.TAG_PREFERRED_VOLUME, ((volume & 0xFF00) >> 8) + (volume & 0x00FF) / Math.pow(2, 2));
+        directory.setDouble(Mp4Directory.TAG_PREFERRED_VOLUME, volume / 256.0);
         directory.setLong(Mp4Directory.TAG_PREVIEW_TIME, previewTime);
         directory.setLong(Mp4Directory.TAG_PREVIEW_DURATION, previewDuration);
         directory.setLong(Mp4Directory.TAG_POSTER_TIME, posterTime);
@@ -538,7 +538,7 @@ final class Mp4Readers
         if (reader.getUInt32() == 0)
             return;
         reader.skip(4);
-        String format = reader.getString(4);
+        String format = reader.getString(4, Charsets.ISO_8859_1);
         if (PROTECTED_FORMATS.contains(format))
             media.setString(Mp4MediaDirectory.TAG_PROTECTION_SCHEME, format);
         if (media instanceof Mp4MetaDirectory || media instanceof Mp4HintDirectory || media instanceof Mp4MusicDirectory)
@@ -658,7 +658,7 @@ final class Mp4Readers
         if (face != null && fontFace <= 0x0004)
             subtitle.setString(Mp4SubtitleDirectory.TAG_FONT_FACE, face);
         subtitle.setInt(Mp4SubtitleDirectory.TAG_FONT_SIZE, fontSize);
-        subtitle.setIntArray(Mp4SubtitleDirectory.TAG_FOREGROUND_COLOR, new int[] {reader.getUInt16(), reader.getUInt16(), reader.getUInt16()});
+        subtitle.setIntArray(Mp4SubtitleDirectory.TAG_FOREGROUND_COLOR, new int[] {reader.getUInt8(), reader.getUInt8(), reader.getUInt8(), reader.getUInt8()});
     }
 
     /** Sample entry types of protected tracks, whose original format is in {@code sinf/frma}. */
@@ -938,11 +938,11 @@ final class Mp4Readers
         if (tag == null || payloadSize < 8)
             return;
         SequentialReader reader = box.payload();
-        int length = (int) (payloadSize - 8);
+        long length = payloadSize - 8;
         if (meta.handler.equals(HANDLER_METADATA_DIRECTORY)) {
             // 4 bytes: type indicator, 4 bytes: locale indicator
             reader.skip(8);
-            meta.directory.setString(tag, new String(reader.getBytes(length)));
+            meta.directory.setString(tag, new String(box.payloadBytes()));
             return;
         }
         int type = reader.getInt32();
@@ -950,12 +950,12 @@ final class Mp4Readers
         reader.skip(4);
         switch (type) {
             case 1:
-                meta.directory.setString(tag, reader.getString(length, "UTF-8"));
+                meta.directory.setString(tag, new String(box.payloadBytes(), Charsets.UTF_8));
                 break;
             case 13:
             case 14:
             case 27:
-                meta.directory.setByteArray(tag, reader.getBytes(length));
+                meta.directory.setByteArray(tag, box.payloadBytes());
                 break;
             case 21:
                 if (length == 8) {
@@ -985,9 +985,9 @@ final class Mp4Readers
                 meta.directory.setFloat(tag, reader.getFloat32());
                 break;
             case 30:
-                int[] value = new int[length / 4];
-                for (int i = 0; i < value.length; i++)
-                    value[i] = reader.getInt32();
+                ByteBuffer bytes = ByteBuffer.wrap(box.payloadBytes());
+                int[] value = new int[bytes.remaining() / 4];
+                bytes.asIntBuffer().get(value);
                 meta.directory.setIntArray(tag, value);
                 break;
         }

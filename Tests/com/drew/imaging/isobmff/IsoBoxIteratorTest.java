@@ -634,25 +634,38 @@ public class IsoBoxIteratorTest
     }
 
     @Test
-    public void testNegativeReadCountThrowsIOException() throws Exception
+    public void testPayloadReadersValidateExactReadArguments() throws Exception
     {
         byte[] bytes = box("test", new byte[] {1, 2, 3, 4});
         IsoBoxIterator direct = iterate(bytes);
         assertNotNull(direct.next());
-        try {
-            direct.directPayload().getBytes(-1);
-            fail("Expected IOException");
-        } catch (IOException expected) {
-            // expected
-        }
-
         IsoBoxIterator streamed = iterate(box("test", new byte[BoundedSequentialReader.SMALL_PAYLOAD + 1]));
         assertNotNull(streamed.next());
-        try {
-            streamed.payload().getBytes(-1);
-            fail("Expected IOException");
-        } catch (IOException expected) {
-            // expected
+
+        SequentialReader[] readers = {
+            direct.directPayload(),
+            streamed.payload(),
+            new OffsetSequentialReader(new SequentialByteArrayReader(new byte[] {1, 2, 3, 4}), 10)
+        };
+        for (SequentialReader reader : readers) {
+            long position = reader.getPosition();
+            try {
+                reader.getBytes(-1);
+                fail("Expected IllegalArgumentException");
+            } catch (IllegalArgumentException expected) {}
+            for (int[] range : new int[][] {{-1, 1}, {0, -1}}) {
+                try {
+                    reader.getBytes(new byte[2], range[0], range[1]);
+                    fail("Expected IllegalArgumentException");
+                } catch (IllegalArgumentException expected) {}
+            }
+            for (int[] range : new int[][] {{1, 2}, {Integer.MAX_VALUE, 1}, {0, Integer.MAX_VALUE}, {3, 0}}) {
+                try {
+                    reader.getBytes(new byte[2], range[0], range[1]);
+                    fail("Expected IndexOutOfBoundsException");
+                } catch (IndexOutOfBoundsException expected) {}
+            }
+            assertEquals(position, reader.getPosition());
         }
     }
 

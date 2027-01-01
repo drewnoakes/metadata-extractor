@@ -230,6 +230,26 @@ public class GeoTiffTest
     }
 
     @Test
+    public void testAsciiParametersEndAtFirstNul() throws Exception
+    {
+        Metadata metadata = read(false, ByteOrder.LITTLE_ENDIAN, 0, true, new Field[] {
+            shorts(TAG_GEOTIFF_GEO_KEYS, keys(
+                TAG_CITATION, TAG_GEOTIFF_GEO_ASCII_PARAMS, 4, 0,
+                TAG_GEOGRAPHIC_CITATION, TAG_GEOTIFF_GEO_ASCII_PARAMS, 2, 2,
+                TAG_RASTER_TYPE, 0, 1, 2)),
+            ascii(TAG_GEOTIFF_GEO_ASCII_PARAMS, "A\0B|")
+        });
+        GeoTiffDirectory directory = geo(metadata);
+        assertEquals(2, directory.getErrorCount());
+        assertFalse(directory.containsTag(TAG_CITATION));
+        assertFalse(directory.containsTag(TAG_GEOGRAPHIC_CITATION));
+        assertEquals(2, directory.getInt(TAG_RASTER_TYPE));
+        assertFalse(directory.getParent().hasErrors());
+        assertEquals("A", directory.getParent().getString(TAG_GEOTIFF_GEO_ASCII_PARAMS));
+        assertArrayEquals(new byte[] { 'A', 0, 'B', '|' }, directory.getParent().getByteArray(TAG_GEOTIFF_GEO_ASCII_PARAMS));
+    }
+
+    @Test
     public void testNonAsciiParametersAreReported() throws Exception
     {
         Metadata metadata = read(false, ByteOrder.LITTLE_ENDIAN, 0, true, new Field[] {

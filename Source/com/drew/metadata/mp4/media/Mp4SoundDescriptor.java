@@ -27,4 +27,16 @@ public class Mp4SoundDescriptor extends TagDescriptor<Mp4SoundDirectory>
     {
         super(directory);
     }
+
+    @Override
+    public String getDescription(int tagType)
+    {
+        switch (tagType) {
+            case Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW:
+            case Mp4MediaDirectory.TAG_PROTECTION_SCHEME:
+                return Mp4MediaDirectory.describeCode(_directory.getString(tagType));
+            default:
+                return super.getDescription(tagType);
+        }
+    }
 }
