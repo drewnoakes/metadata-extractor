@@ -100,6 +100,20 @@ public class DirectoryTest
     }
 
     @Test
+    public void testPlainStringNumericConversionUsesTextBeforeFirstNul() throws Exception
+    {
+        _directory.setString(321, "42\0other");
+        assertEquals(42, _directory.getInt(321));
+        assertEquals(42L, _directory.getLong(321));
+        assertEquals(42.0, _directory.getDouble(321), 0);
+        assertEquals(42.0f, _directory.getFloat(321), 0);
+
+        _directory.setString(322, "A\0B");
+        assertEquals('A', _directory.getInt(322));
+        assertEquals('A', _directory.getLong(322));
+    }
+
+    @Test
     public void testStringValueIntegerFallbackUsesOriginalBytesBeforeFirstZero() throws Exception
     {
         _directory.setStringValue(321, new StringValue(new byte[] { (byte)0xE9, 0, 'B' }, Charsets.ISO_8859_1));

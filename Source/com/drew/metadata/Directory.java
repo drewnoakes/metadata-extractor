@@ -466,7 +466,7 @@ public abstract class Directory
         if (o instanceof Number) {
             return ((Number)o).intValue();
         } else if (o instanceof String || o instanceof StringValue) {
-            String text = o.toString();
+            String text = StringValue.firstString(o.toString());
             try {
                 return Integer.parseInt(text);
             } catch (NumberFormatException nfe) {
@@ -687,7 +687,7 @@ public abstract class Directory
             return null;
         if (o instanceof String || o instanceof StringValue) {
             try {
-                return Double.parseDouble(o.toString());
+                return Double.parseDouble(StringValue.firstString(o.toString()));
             } catch (NumberFormatException nfe) {
                 return null;
             }
@@ -719,7 +719,7 @@ public abstract class Directory
             return null;
         if (o instanceof String || o instanceof StringValue) {
             try {
-                return Float.parseFloat(o.toString());
+                return Float.parseFloat(StringValue.firstString(o.toString()));
             } catch (NumberFormatException nfe) {
                 return null;
             }
@@ -743,11 +743,11 @@ public abstract class Directory
 
     private static long packStringBytes(Object value, String text)
     {
-        boolean raw = value instanceof StringValue;
-        byte[] bytes = raw ? ((StringValue)value).getBytes() : text.getBytes();
+        // Like .NET, stop at the first zero byte without regard to the value's encoding.
+        byte[] bytes = value instanceof StringValue ? ((StringValue)value).getBytes() : text.getBytes();
         long packed = 0;
         for (byte b : bytes) {
-            if (raw && b == 0)
+            if (b == 0)
                 break;
             packed = (packed << 8) | (b & 0xff);
         }
@@ -764,7 +764,7 @@ public abstract class Directory
         if (o instanceof Number)
             return ((Number)o).longValue();
         if (o instanceof String || o instanceof StringValue) {
-            String text = o.toString();
+            String text = StringValue.firstString(o.toString());
             try {
                 return Long.parseLong(text);
             } catch (NumberFormatException nfe) {

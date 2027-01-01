@@ -18,8 +18,10 @@ characters before the first NUL character. References into the GeoTIFF
 `StringValue.getBytes()` and `Directory.getByteArray()` expose all counted
 bytes. `StringValue.toString()` and `Directory.getString()` stop at the first
 decoded NUL character, including when a charset is supplied. This applies to
-every `StringValue`, not only TIFF values. When integer or long parsing fails,
-the numeric fallback packs the raw bytes before the first zero byte.
+every `StringValue`, not only TIFF values. `Directory` numeric accessors also
+parse only the text before the first NUL for plain `String` values. When integer
+or long parsing fails, the numeric fallback packs the bytes before the first
+zero byte.
 
 ## References
 
