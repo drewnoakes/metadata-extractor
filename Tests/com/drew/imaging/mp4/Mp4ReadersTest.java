@@ -19,15 +19,19 @@
  */
 package com.drew.imaging.mp4;
 
+import com.drew.imaging.quicktime.QuickTimeMetadataReader;
 import com.drew.lang.KeyValuePair;
+import com.drew.lang.Rational;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.Tag;
 import com.drew.metadata.mov.QuickTimeDirectory;
+import com.drew.metadata.mov.metadata.QuickTimeLivePhotoDirectory;
 import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
 import com.drew.metadata.mp4.Mp4Directory;
 import com.drew.metadata.mp4.media.Mp4HintDirectory;
 import com.drew.metadata.mp4.media.Mp4MediaDirectory;
+import com.drew.metadata.mp4.media.Mp4MetaDirectory;
 import com.drew.metadata.mp4.media.Mp4SoundDirectory;
 import com.drew.metadata.mp4.media.Mp4SubtitleDirectory;
 import com.drew.metadata.mp4.media.Mp4TextDirectory;
@@ -47,6 +51,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 /** The readers MP4 and QuickTime files share, on synthetic boxes. */
@@ -476,6 +481,136 @@ public class Mp4ReadersTest
         assertNoErrors(metadata);
     }
 
+    @Test
+    public void testTheStillImageTimeOfALivePhotoIsTheEmptyEditBeforeItsSample() throws Exception
+    {
+        // the still image track: one sample, placed at 880 of 600 ticks a second by the empty edit before it
+        byte[] file = concat(ftyp("qt  "), box("moov", movieHeader(600), metadataTrack(editList(880, -1, 1, 0), 1, stillImageEntry())));
+
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(file));
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertNotNull(directory);
+        Rational time = directory.getRational(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME);
+        assertNotNull(time);
+        assertEquals(880, time.getNumerator());
+        assertEquals(600, time.getDenominator());
+        assertEquals("1.467 seconds", directory.getDescription(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME));
+        assertEquals(1, directory.getTagCount());
+        assertTrue(directory.getParent() instanceof Mp4Directory);
+        assertNotNull(metadata.getFirstDirectoryOfType(Mp4MetaDirectory.class));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testTheQuickTimeReaderGivesTheStillImageTimeToo() throws Exception
+    {
+        byte[] file = concat(ftyp("qt  "), box("moov", movieHeader(600), metadataTrack(editList(880, -1, 1, 0), 1, stillImageEntry())));
+
+        Metadata metadata = QuickTimeMetadataReader.readMetadata(new ByteArrayInputStream(file));
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertNotNull(directory);
+        assertEquals("1.467 seconds", directory.getDescription(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME));
+        assertSame(metadata.getFirstDirectoryOfType(QuickTimeDirectory.class), directory.getParent());
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testTheStillImageTimeIsReadWhereverTheEditListLies() throws Exception
+    {
+        // 'edts' after 'mdia', its durations of 64 bits, and the media data ahead of 'moov' as Apple writes it
+        byte[] elst = box("elst", int32(1 << 24), int32(2),
+            int32(0), int32(880), int32(-1), int32(-1), int32(0x10000),
+            int32(0), int32(1), int32(0), int32(0), int32(0x10000));
+        byte[] stbl = box("stbl",
+            box("stts", int32(0), int32(1), int32(1), int32(1)),
+            box("stsd", int32(0), int32(1), stillImageEntry()));
+        byte[] trak = box("trak",
+            box("mdia", mediaHeader(EPOCH_1904, EPOCH_1904, 600, 1), handler("meta"), box("minf", stbl)), box("edts", elst));
+        byte[] file = concat(ftyp("qt  "), box("mdat", new byte[64]), box("moov", trak, movieHeader(600)));
+
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(file));
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertNotNull(directory);
+        assertEquals(new Rational(880, 600), directory.getRational(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testAStillImageTrackWithoutAnEmptyEditIsTheFirstFrame() throws Exception
+    {
+        byte[] file = concat(ftyp("qt  "), box("moov", movieHeader(600), metadataTrack(editList(1, 0), 1, stillImageEntry())));
+
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(file));
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertNotNull(directory);
+        assertEquals("0.000 seconds", directory.getDescription(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testAStillImageTrackWithoutAnEditListIsTheFirstFrame() throws Exception
+    {
+        byte[] stbl = box("stbl", box("stsd", int32(0), int32(1), stillImageEntry()), box("stts", int32(0), int32(1), int32(1), int32(1)));
+        byte[] trak = box("trak", box("mdia", mediaHeader(EPOCH_1904, EPOCH_1904, 600, 1), handler("meta"), box("minf", stbl)));
+
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", trak))));
+        QuickTimeLivePhotoDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class);
+        assertNotNull(directory);
+        assertEquals(new Rational(0, 1), directory.getRational(QuickTimeLivePhotoDirectory.TAG_STILL_IMAGE_TIME));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testAStillImageTrackWithSeveralSamplesGivesNoTime() throws Exception
+    {
+        byte[] file = concat(ftyp("qt  "), box("moov", movieHeader(600), metadataTrack(editList(880, -1, 2, 0), 2, stillImageEntry())));
+
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(file));
+        assertNull(metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testAnEmptyEditWithoutAMovieTimeScaleGivesNoTime() throws Exception
+    {
+        byte[] track = metadataTrack(editList(880, -1, 1, 0), 1, stillImageEntry());
+
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", track))));
+        assertNull(metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class));
+        metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", movieHeader(0), track))));
+        assertNull(metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testOnlyTheFirstSampleEntryOfATimedMetadataTrackNamesAStillImage() throws Exception
+    {
+        byte[] other = box("mebx", new byte[8], localKeys("com.apple.quicktime.detected-face", STILL_IMAGE_TIME + ".not"));
+        byte[] otherKey = concat(ftyp("qt  "), box("moov", movieHeader(600), metadataTrack(editList(880, -1, 1, 0), 1, other)));
+        assertNull(Mp4MetadataReader.readMetadata(new ByteArrayInputStream(otherKey)).getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class));
+
+        byte[] second = concat(ftyp("qt  "), box("moov", movieHeader(600), metadataTrack(editList(880, -1, 1, 0), 1, other, stillImageEntry())));
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(second));
+        assertNull(metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class));
+        assertNoErrors(metadata);
+
+        // the key among others of the first entry
+        byte[] several = box("mebx", new byte[8], localKeys("com.apple.quicktime.live-photo-still-image-transform", STILL_IMAGE_TIME));
+        byte[] file = concat(ftyp("qt  "), box("moov", movieHeader(600), metadataTrack(editList(880, -1, 1, 0), 1, several)));
+        assertNotNull(Mp4MetadataReader.readMetadata(new ByteArrayInputStream(file)).getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class));
+    }
+
+    @Test
+    public void testAVideoTrackIsNotAStillImageTrack() throws Exception
+    {
+        byte[] stbl = box("stbl", box("stsd", int32(0), int32(1), stillImageEntry()), box("stts", int32(0), int32(1), int32(1), int32(1)));
+        byte[] trak = box("trak", box("edts", editList(880, -1, 1, 0)),
+            box("mdia", mediaHeader(EPOCH_1904, EPOCH_1904, 600, 1), handler("vide"), box("minf", stbl)));
+
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", movieHeader(600), trak))));
+        assertNull(metadata.getFirstDirectoryOfType(QuickTimeLivePhotoDirectory.class));
+    }
+
     private static int indexOf(byte[] haystack, byte[] needle)
     {
         for (int i = 0; i <= haystack.length - needle.length; i++) {
@@ -488,24 +623,45 @@ public class Mp4ReadersTest
         return -1;
     }
 
-    /** 'ftyp', a 'moov' with the movie header and one 'mebx' track whose edit list is {@code elst}, then an 'mdat' holding {@code sample}. */
-    private static byte[] livePhotoFile(byte[] mvhd, byte[] elst, byte[] keys, byte[] sample)
+    private static final String STILL_IMAGE_TIME = "com.apple.quicktime.still-image-time";
+
+    /** The 'keys' of a 'mebx' sample entry: a box per key, named by its local ID from 1, holding a 'keyd'. */
+    private static byte[] localKeys(String... keys)
     {
-        byte[] probe = concat(ftyp("qt  "), livePhotoMovie(mvhd, elst, keys, sample.length, 0));
-        return concat(ftyp("qt  "), livePhotoMovie(mvhd, elst, keys, sample.length, probe.length + 8), box("mdat", sample));
+        byte[][] boxes = new byte[keys.length][];
+        for (int i = 0; i < keys.length; i++)
+            boxes[i] = box(int32(i + 1), box("keyd", ascii("mdta"), ascii(keys[i])));
+        return box("keys", boxes);
     }
 
-    private static byte[] livePhotoMovie(byte[] mvhd, byte[] elst, byte[] keys, int sampleSize, int sampleOffset)
+    /** An 'mvhd' of version 0 with {@code timeScale} ticks a second. */
+    private static byte[] movieHeader(long timeScale)
     {
-        byte[] stsd = box("stsd", int32(0), int32(1), box("mebx", new byte[8], keys));
-        byte[] stbl = box("stbl", stsd,
-            box("stts", int32(0), int32(1), int32(1), int32(1)),
-            box("stsc", int32(0), int32(1), int32(1), int32(1), int32(1)),
-            box("stsz", int32(0), int32(sampleSize), int32(1)),
-            box("stco", int32(0), int32(1), int32(sampleOffset)));
-        byte[] trak = box("trak", box("tkhd", int32(0), int32(0), int32(0), int32(3), new byte[72]), box("edts", elst),
+        return box("mvhd", int32(0), int32(0), int32(0), int32(timeScale), int32(881), new byte[80]);
+    }
+
+    /** An 'elst' of version 0 with a segment per pair of duration and media time. */
+    private static byte[] editList(long... edits)
+    {
+        byte[][] entries = new byte[edits.length / 2][];
+        for (int i = 0; i < entries.length; i++)
+            entries[i] = concat(int32(edits[i * 2]), int32(edits[i * 2 + 1]), int32(0x10000));
+        return box("elst", int32(0), int32(entries.length), concat(entries));
+    }
+
+    /** A timed metadata track with the edit list {@code elst}, {@code samples} samples and the sample entries {@code entries}. */
+    private static byte[] metadataTrack(byte[] elst, int samples, byte[]... entries)
+    {
+        byte[] stbl = box("stbl",
+            box("stsd", int32(0), int32(entries.length), concat(entries)),
+            box("stts", int32(0), int32(1), int32(samples), int32(1)));
+        return box("trak", box("tkhd", int32(0), int32(0), int32(0), int32(3), new byte[72]), box("edts", elst),
             box("mdia", mediaHeader(EPOCH_1904, EPOCH_1904, 600, 1), handler("meta"), box("minf", stbl)));
-        return box("moov", mvhd, trak);
+    }
+
+    private static byte[] stillImageEntry()
+    {
+        return box("mebx", new byte[8], localKeys(STILL_IMAGE_TIME));
     }
 
     private static void assertNoErrors(Metadata metadata)

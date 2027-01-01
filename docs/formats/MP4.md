@@ -132,6 +132,19 @@ QuickTime file gets:
   another format, such as `wvtt`, has other fields and is not read) and of the
   timecode media information atom (`tcmi`). The `tx3g` foreground color is
   stored as four unsigned 8-bit components in RGBA order.
+- The movie of an Apple Live Photo gets a `QuickTimeLivePhotoDirectory` of
+  `Source/com/drew/metadata/mov/metadata/` with the time of the still image in
+  the movie, in seconds, as a rational. It comes from the timed metadata track
+  (`hdlr` of `meta`) whose first `mebx` sample entry names the key
+  `com.apple.quicktime.still-image-time`. That track holds one sample, and the
+  empty edit its `edts/elst` starts with, in the time scale of `mvhd`, places
+  the sample at the moment the photo was taken. Without an empty edit the photo
+  is the first frame. A track with more than one sample, or an empty edit
+  without a movie time scale, gives no time, and the first such track of a file
+  is the one read. All of this lies in `moov`; the sample in `mdat`, which holds
+  only a marker, is not read. The photo's side of the pair is matched by the
+  content identifier: `com.apple.quicktime.content.identifier` in the movie's
+  `moov/meta` and tag 0x0011 of the Apple makernote in the HEIC or JPEG.
 
 The boxes inside the first sample entry of a sound or video track are read for
 what they say about the stream. A sound track gets its maximum and average
@@ -176,8 +189,8 @@ image resource, and XMP readers.
 
 ## Java directory relationships
 
-Media directories, `QuickTimeMetadataDirectory` and `Mp4UuidBoxDirectory`
-instances identify the file's `Mp4Directory` as their parent, when the file
+Media directories, `QuickTimeMetadataDirectory`, `QuickTimeLivePhotoDirectory`
+and `Mp4UuidBoxDirectory` instances identify the file's `Mp4Directory` as their parent, when the file
 context has one. Decoded Exif, IPTC,
 Photoshop and XMP payloads inside a UUID retain that UUID directory as their
 parent, preserving any deeper relationships. Separate extractions and sibling
