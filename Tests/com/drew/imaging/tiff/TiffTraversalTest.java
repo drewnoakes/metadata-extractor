@@ -40,6 +40,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.List;
 
 import static org.junit.Assert.*;
@@ -535,37 +536,96 @@ public class TiffTraversalTest
         return metadata;
     }
 
-@Test
-public void testSharedTagValuesAreBoundedByTotalBudget() throws Exception
-{
-    int entries = 2000;
-    int valueSize = 64 * 1024;
-    int ifdOffset = 8;
-    int valueOffset = ifdOffset + 2 + entries * 12 + 4;
-    ByteBuffer data = ByteBuffer.allocate(valueOffset + valueSize)
-        .order(ByteOrder.LITTLE_ENDIAN);
-    data.put((byte)'I').put((byte)'I').putShort((short)42).putInt(ifdOffset);
-    data.putShort((short)entries);
-    for (int i = 0; i < entries; i++) {
-        data.putShort((short)(0xF000 + i)); // private tag IDs
-        data.putShort((short)7);            // UNDEFINED
-        data.putInt(valueSize);
-        data.putInt(valueOffset);           // every entry shares one value
+
+    @Test
+    public void testSharedTagValuesAreCopiedOnce() throws Exception
+    {
+        // 2,000 entries sharing one 64 KiB value: without sharing this retains
+        // 131,072,000 bytes from an 89,550 byte file.
+        ByteBuffer data = createSharedTagValues(2000, true);
+
+        Metadata metadata = ImageMetadataReader.readMetadata(
+            new ByteArrayInputStream(data.array()));
+
+        assertFalse(metadata.hasErrors());
+        assertEquals(2000, countByteArrayTags(metadata));
+        assertEquals(64 * 1024, retainedByteArrayBytes(metadata));
     }
-    data.putInt(0);
 
-    Metadata metadata = ImageMetadataReader.readMetadata(
-        new ByteArrayInputStream(data.array()));
+    @Test
+    public void testOverlappingTagValuesAreBoundedByDataLength() throws Exception
+    {
+        // Each entry points one byte further into the same region, so no two
+        // values are identical and sharing cannot help; the copies must stay
+        // within the size of the data itself.
+        ByteBuffer data = createSharedTagValues(100, false);
 
-    long retained = 0;
-    for (Directory directory : metadata.getDirectories())
-        for (Tag tag : directory.getTags()) {
-            Object value = directory.getObject(tag.getTagType());
-            if (value instanceof byte[])
-                retained += ((byte[])value).length;
+        Metadata metadata = readTiff(data);
+
+        assertTrue(metadata.hasErrors());
+        assertTrue(retainedByteArrayBytes(metadata) <= data.capacity());
+    }
+
+    @Test
+    public void testTagValueCopyLimitCanBeRaisedByHandler() throws Exception
+    {
+        ByteBuffer data = createSharedTagValues(100, false);
+        Metadata metadata = new Metadata();
+        ExifTiffHandler handler = new ExifTiffHandler(metadata, null, 0)
+        {
+            @Override
+            public long getMaxTotalTagValueBytes(long dataLength)
+            {
+                return Long.MAX_VALUE;
+            }
+        };
+
+        new TiffReader().processTiff(new ByteArrayReader(data.array()), handler, 0);
+
+        assertFalse(metadata.hasErrors());
+        assertEquals(100, countByteArrayTags(metadata));
+        assertTrue(retainedByteArrayBytes(metadata) > data.capacity());
+    }
+
+    private static ByteBuffer createSharedTagValues(int entries, boolean identical)
+    {
+        int valueSize = 64 * 1024;
+        int ifdOffset = 8;
+        int valueOffset = ifdOffset + 2 + entries * 12 + 4;
+        ByteBuffer data = ByteBuffer.allocate(valueOffset + valueSize + entries)
+            .order(ByteOrder.LITTLE_ENDIAN);
+        data.put((byte)'I').put((byte)'I').putShort((short)42).putInt(ifdOffset);
+        data.putShort((short)entries);
+        for (int i = 0; i < entries; i++) {
+            data.putShort((short)(0xF000 + i)); // private tag IDs
+            data.putShort((short)7);            // UNDEFINED
+            data.putInt(valueSize);
+            data.putInt(identical ? valueOffset : valueOffset + i);
         }
-    // Budget is data length + 16 MiB; without it this retains 131,072,000 bytes.
-    assertTrue(retained <= data.capacity() + 16L * 1024 * 1024);
-    assertTrue(metadata.hasErrors());
-}
+        data.putInt(0);
+        return data;
+    }
+
+    private static int countByteArrayTags(Metadata metadata)
+    {
+        int count = 0;
+        for (Directory directory : metadata.getDirectories())
+            for (Tag tag : directory.getTags())
+                if (directory.getObject(tag.getTagType()) instanceof byte[])
+                    count++;
+        return count;
+    }
+
+    private static long retainedByteArrayBytes(Metadata metadata)
+    {
+        IdentityHashMap<byte[], Boolean> seen = new IdentityHashMap<byte[], Boolean>();
+        long retained = 0;
+        for (Directory directory : metadata.getDirectories())
+            for (Tag tag : directory.getTags()) {
+                Object value = directory.getObject(tag.getTagType());
+                if (value instanceof byte[] && seen.put((byte[])value, Boolean.TRUE) == null)
+                    retained += ((byte[])value).length;
+            }
+        return retained;
+    }
 }

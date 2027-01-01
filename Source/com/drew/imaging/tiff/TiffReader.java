@@ -23,11 +23,14 @@ import com.drew.lang.RandomAccessReader;
 import com.drew.lang.Rational;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
+import com.drew.metadata.StringValue;
 
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -158,14 +161,13 @@ public class TiffReader
         final int followerPointerSize = isBigTiff ? 8 : 4;
         final int inlineValueSize = isBigTiff ? 8 : 4;
 
-        // Tag values are copied out of the reader, and many entries may point at the same
-        // bytes, so bounding each value by the data length still allows the copies to use
-        // far more memory than the TIFF data itself. Bound their total size instead, as
-        // IccReader and BplistReader already do for shared tag/object data. The slack
-        // covers values that legitimately overlap (e.g. a profile referenced twice).
-        final long tagByteBudget = (long)reader.getLength() + 16L * 1024 * 1024;
-        long tagBytesCopied = 0;
-        boolean tagBudgetErrorReported = false;
+        // Tag values are copied out of the reader, and many entries may point into the
+        // same bytes, so bounding each value by the data length still allows the copies
+        // to use far more memory than the TIFF data itself. Entries that share a value
+        // exactly are served from a single copy (as IccReader does for shared tag data),
+        // and the total bytes copied in this walk are bounded by a limit the handler
+        // controls, defaulting to the data length.
+        final TagValueCopies copies = new TagValueCopies(handler.getMaxTotalTagValueBytes(reader.getLength()));
 
         // Keep suspended tag loops and byte-order changes until their child IFDs have finished.
         Deque<IfdState> stack = new ArrayDeque<IfdState>();
@@ -210,8 +212,8 @@ public class TiffReader
                 }
 
                 if (state.componentCount != 0) {
-                    if (!state.isIfdPointer && !handler.customProcessTag(state.tagValueOffset, processedIfdOffsets, tiffHeaderOffset, reader, state.tagId, state.byteCount))
-                        processTag(handler, state.tagId, state.tagValueOffset, state.componentCount, state.formatCode, reader);
+                    if (!state.isIfdPointer && !customProcessTag(handler, copies, state.tagValueOffset, processedIfdOffsets, tiffHeaderOffset, reader, state.tagId, state.byteCount, inlineValueSize))
+                        processTag(handler, copies, state.tagId, state.tagValueOffset, state.componentCount, state.formatCode, reader, state.byteCount, inlineValueSize);
                     state.componentCount = 0;
                     state.componentIndex = 0;
                     state.isIfdPointer = false;
@@ -337,17 +339,6 @@ public class TiffReader
                         continue;
                     }
 
-                    if (byteCount > inlineValueSize) {
-                        if (byteCount > tagByteBudget - tagBytesCopied) {
-                            if (!tagBudgetErrorReported) {
-                                handler.error("TIFF tag data exceeds total size budget; remaining large tags skipped");
-                                tagBudgetErrorReported = true;
-                            }
-                            continue;
-                        }
-                        tagBytesCopied += byteCount;
-                    }
-
                     // Some tags point to one or more additional IFDs to process
                     int ifdPointerSize = 0;
                     if (byteCount == 4L * componentCount)
@@ -365,9 +356,9 @@ public class TiffReader
                     }
 
                     // If it wasn't an IFD pointer, allow custom tag processing to occur
-                    if (!handler.customProcessTag((int) tagValueOffset, processedIfdOffsets, tiffHeaderOffset, reader, tagId, (int) byteCount)) {
+                    if (!customProcessTag(handler, copies, (int) tagValueOffset, processedIfdOffsets, tiffHeaderOffset, reader, tagId, (int) byteCount, inlineValueSize)) {
                         // If no custom processing occurred, process the tag in the standard fashion
-                        processTag(handler, tagId, (int) tagValueOffset, (int) componentCount, formatCode, reader);
+                        processTag(handler, copies, tagId, (int) tagValueOffset, (int) componentCount, formatCode, reader, (int) byteCount, inlineValueSize);
                     }
                     continue;
                 }
@@ -437,146 +428,360 @@ public class TiffReader
         }
     }
 
+    /**
+     * Offers a tag to the handler's custom processing, charging the value's bytes
+     * against the copy limit if the handler takes it. Returns true when the tag
+     * needs no further processing, including when it is skipped because copying
+     * it would exceed the limit.
+     */
+    private static boolean customProcessTag(@NotNull final TiffHandler handler,
+                                            @NotNull final TagValueCopies copies,
+                                            final int tagValueOffset,
+                                            @NotNull final Set<Integer> processedIfdOffsets,
+                                            final int tiffHeaderOffset,
+                                            @NotNull final RandomAccessReader reader,
+                                            final int tagId,
+                                            final int byteCount,
+                                            final int inlineValueSize) throws IOException
+    {
+        // A value already copied for an earlier entry can be shared, so it is
+        // not gated here; custom processing still gets first refusal on it.
+        if (byteCount > inlineValueSize && !copies.hasShared(tagValueOffset, byteCount) && !copies.canCopy(handler, byteCount))
+            return true;
+        boolean handled = handler.customProcessTag(tagValueOffset, processedIfdOffsets, tiffHeaderOffset, reader, tagId, byteCount);
+        if (handled && byteCount > inlineValueSize)
+            copies.charge(byteCount);
+        return handled;
+    }
+
     private static void processTag(@NotNull final TiffHandler handler,
+                                   @NotNull final TagValueCopies copies,
                                    final int tagId,
                                    final int tagValueOffset,
                                    final int componentCount,
                                    final int formatCode,
-                                   @NotNull final RandomAccessReader reader) throws IOException
+                                   @NotNull final RandomAccessReader reader,
+                                   final int byteCount,
+                                   final int inlineValueSize) throws IOException
+    {
+        if (byteCount <= inlineValueSize) {
+            deliverTagValue(handler, tagId, formatCode, componentCount,
+                decodeTagValue(handler, tagId, tagValueOffset, componentCount, formatCode, reader));
+            return;
+        }
+        // Entries that share a value exactly get the same decoded instance, so
+        // legitimately shared data (e.g. a profile referenced twice) is copied
+        // and charged only once.
+        Object shared = copies.lookup(tagValueOffset, byteCount, formatCode);
+        if (shared != null) {
+            deliverTagValue(handler, tagId, formatCode, componentCount, shared);
+            return;
+        }
+        if (!copies.canCopy(handler, byteCount))
+            return;
+        copies.charge(byteCount);
+        Object value = decodeTagValue(handler, tagId, tagValueOffset, componentCount, formatCode, reader);
+        if (value != null)
+            copies.store(tagValueOffset, byteCount, formatCode, value);
+        deliverTagValue(handler, tagId, formatCode, componentCount, value);
+    }
+
+    @Nullable
+    private static Object decodeTagValue(@NotNull final TiffHandler handler,
+                                         final int tagId,
+                                         final int tagValueOffset,
+                                         final int componentCount,
+                                         final int formatCode,
+                                         @NotNull final RandomAccessReader reader) throws IOException
     {
         switch (formatCode) {
             case TiffDataFormat.CODE_UNDEFINED:
                 // this includes exif user comments
-                handler.setByteArray(tagId, reader.getBytes(tagValueOffset, componentCount));
-                break;
+                return reader.getBytes(tagValueOffset, componentCount);
             case TiffDataFormat.CODE_STRING:
-                handler.setString(tagId, reader.getNullTerminatedStringValue(tagValueOffset, componentCount, null));
-                break;
+                return reader.getNullTerminatedStringValue(tagValueOffset, componentCount, null);
             case TiffDataFormat.CODE_RATIONAL_S:
                 if (componentCount == 1) {
-                    handler.setRational(tagId, new Rational(reader.getInt32(tagValueOffset), reader.getInt32(tagValueOffset + 4)));
+                    return new Rational(reader.getInt32(tagValueOffset), reader.getInt32(tagValueOffset + 4));
                 } else if (componentCount > 1) {
                     Rational[] array = new Rational[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = new Rational(reader.getInt32(tagValueOffset + (8 * i)), reader.getInt32(tagValueOffset + 4 + (8 * i)));
-                    handler.setRationalArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             case TiffDataFormat.CODE_RATIONAL_U:
                 if (componentCount == 1) {
-                    handler.setRational(tagId, new Rational(reader.getUInt32(tagValueOffset), reader.getUInt32(tagValueOffset + 4)));
+                    return new Rational(reader.getUInt32(tagValueOffset), reader.getUInt32(tagValueOffset + 4));
                 } else if (componentCount > 1) {
                     Rational[] array = new Rational[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = new Rational(reader.getUInt32(tagValueOffset + (8 * i)), reader.getUInt32(tagValueOffset + 4 + (8 * i)));
-                    handler.setRationalArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             case TiffDataFormat.CODE_SINGLE:
                 if (componentCount == 1) {
-                    handler.setFloat(tagId, reader.getFloat32(tagValueOffset));
-                } else {
+                    return Float.valueOf(reader.getFloat32(tagValueOffset));
+                } else if (componentCount > 1) {
                     float[] array = new float[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = reader.getFloat32(tagValueOffset + (i * 4));
-                    handler.setFloatArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             case TiffDataFormat.CODE_DOUBLE:
                 if (componentCount == 1) {
-                    handler.setDouble(tagId, reader.getDouble64(tagValueOffset));
-                } else {
+                    return Double.valueOf(reader.getDouble64(tagValueOffset));
+                } else if (componentCount > 1) {
                     double[] array = new double[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = reader.getDouble64(tagValueOffset + (i * 8));
-                    handler.setDoubleArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             case TiffDataFormat.CODE_INT8_S:
                 if (componentCount == 1) {
-                    handler.setInt8s(tagId, reader.getInt8(tagValueOffset));
-                } else {
+                    return Byte.valueOf(reader.getInt8(tagValueOffset));
+                } else if (componentCount > 1) {
                     byte[] array = new byte[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = reader.getInt8(tagValueOffset + i);
-                    handler.setInt8sArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             case TiffDataFormat.CODE_INT8_U:
                 if (componentCount == 1) {
-                    handler.setInt8u(tagId, reader.getUInt8(tagValueOffset));
-                } else {
+                    return Short.valueOf(reader.getUInt8(tagValueOffset));
+                } else if (componentCount > 1) {
                     short[] array = new short[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = reader.getUInt8(tagValueOffset + i);
-                    handler.setInt8uArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             case TiffDataFormat.CODE_INT16_S:
                 if (componentCount == 1) {
-                    handler.setInt16s(tagId, (int)reader.getInt16(tagValueOffset));
-                } else {
+                    return Integer.valueOf(reader.getInt16(tagValueOffset));
+                } else if (componentCount > 1) {
                     short[] array = new short[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = reader.getInt16(tagValueOffset + (i * 2));
-                    handler.setInt16sArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             case TiffDataFormat.CODE_INT16_U:
                 if (componentCount == 1) {
-                    handler.setInt16u(tagId, reader.getUInt16(tagValueOffset));
-                } else {
+                    return Integer.valueOf(reader.getUInt16(tagValueOffset));
+                } else if (componentCount > 1) {
                     int[] array = new int[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = reader.getUInt16(tagValueOffset + (i * 2));
-                    handler.setInt16uArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             case TiffDataFormat.CODE_INT32_S:
                 // NOTE 'long' in this case means 32 bit, not 64
                 if (componentCount == 1) {
-                    handler.setInt32s(tagId, reader.getInt32(tagValueOffset));
-                } else {
+                    return Integer.valueOf(reader.getInt32(tagValueOffset));
+                } else if (componentCount > 1) {
                     int[] array = new int[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = reader.getInt32(tagValueOffset + (i * 4));
-                    handler.setInt32sArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             case TiffDataFormat.CODE_INT32_U:
                 // NOTE 'long' in this case means 32 bit, not 64
                 if (componentCount == 1) {
-                    handler.setInt32u(tagId, reader.getUInt32(tagValueOffset));
-                } else {
+                    return Long.valueOf(reader.getUInt32(tagValueOffset));
+                } else if (componentCount > 1) {
                     long[] array = new long[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = reader.getUInt32(tagValueOffset + (i * 4));
-                    handler.setInt32uArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             case TiffDataFormat.CODE_INT64_S:
                 if (componentCount == 1) {
-                    handler.setInt64s(tagId, reader.getInt64(tagValueOffset));
-                } else {
+                    return Long.valueOf(reader.getInt64(tagValueOffset));
+                } else if (componentCount > 1) {
                     long[] array = new long[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = reader.getInt64(tagValueOffset + (i * 8));
-                    handler.setInt64sArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             case TiffDataFormat.CODE_INT64_U:
             case TiffDataFormat.CODE_IFD8:
                 if (componentCount == 1) {
-                    handler.setInt64u(tagId, reader.getInt64(tagValueOffset));
-                } else {
+                    return Long.valueOf(reader.getInt64(tagValueOffset));
+                } else if (componentCount > 1) {
                     long[] array = new long[componentCount];
                     for (int i = 0; i < componentCount; i++)
                         array[i] = reader.getInt64(tagValueOffset + (i * 8));
-                    handler.setInt64uArray(tagId, array);
+                    return array;
                 }
-                break;
+                return null;
             default:
                 handler.error(String.format("Invalid TIFF tag format code %d for tag 0x%04X", formatCode, tagId));
+                return null;
+        }
+    }
+
+    private static void deliverTagValue(@NotNull final TiffHandler handler,
+                                        final int tagId,
+                                        final int formatCode,
+                                        final int componentCount,
+                                        @Nullable final Object value)
+    {
+        if (value == null)
+            return;
+        switch (formatCode) {
+            case TiffDataFormat.CODE_UNDEFINED:
+                handler.setByteArray(tagId, (byte[])value);
+                break;
+            case TiffDataFormat.CODE_STRING:
+                handler.setString(tagId, (StringValue)value);
+                break;
+            case TiffDataFormat.CODE_RATIONAL_S:
+            case TiffDataFormat.CODE_RATIONAL_U:
+                if (componentCount == 1)
+                    handler.setRational(tagId, (Rational)value);
+                else
+                    handler.setRationalArray(tagId, (Rational[])value);
+                break;
+            case TiffDataFormat.CODE_SINGLE:
+                if (componentCount == 1)
+                    handler.setFloat(tagId, ((Float)value).floatValue());
+                else
+                    handler.setFloatArray(tagId, (float[])value);
+                break;
+            case TiffDataFormat.CODE_DOUBLE:
+                if (componentCount == 1)
+                    handler.setDouble(tagId, ((Double)value).doubleValue());
+                else
+                    handler.setDoubleArray(tagId, (double[])value);
+                break;
+            case TiffDataFormat.CODE_INT8_S:
+                if (componentCount == 1)
+                    handler.setInt8s(tagId, ((Byte)value).byteValue());
+                else
+                    handler.setInt8sArray(tagId, (byte[])value);
+                break;
+            case TiffDataFormat.CODE_INT8_U:
+                if (componentCount == 1)
+                    handler.setInt8u(tagId, ((Short)value).shortValue());
+                else
+                    handler.setInt8uArray(tagId, (short[])value);
+                break;
+            case TiffDataFormat.CODE_INT16_S:
+                if (componentCount == 1)
+                    handler.setInt16s(tagId, ((Integer)value).intValue());
+                else
+                    handler.setInt16sArray(tagId, (short[])value);
+                break;
+            case TiffDataFormat.CODE_INT16_U:
+                if (componentCount == 1)
+                    handler.setInt16u(tagId, ((Integer)value).intValue());
+                else
+                    handler.setInt16uArray(tagId, (int[])value);
+                break;
+            case TiffDataFormat.CODE_INT32_S:
+                if (componentCount == 1)
+                    handler.setInt32s(tagId, ((Integer)value).intValue());
+                else
+                    handler.setInt32sArray(tagId, (int[])value);
+                break;
+            case TiffDataFormat.CODE_INT32_U:
+                if (componentCount == 1)
+                    handler.setInt32u(tagId, ((Long)value).longValue());
+                else
+                    handler.setInt32uArray(tagId, (long[])value);
+                break;
+            case TiffDataFormat.CODE_INT64_S:
+                if (componentCount == 1)
+                    handler.setInt64s(tagId, ((Long)value).longValue());
+                else
+                    handler.setInt64sArray(tagId, (long[])value);
+                break;
+            case TiffDataFormat.CODE_INT64_U:
+            case TiffDataFormat.CODE_IFD8:
+                if (componentCount == 1)
+                    handler.setInt64u(tagId, ((Long)value).longValue());
+                else
+                    handler.setInt64uArray(tagId, (long[])value);
+                break;
+            default:
+                break;
+        }
+    }
+
+    /**
+     * Tracks tag values copied during one IFD walk: exact duplicates are shared
+     * rather than copied again, and the total copied bytes are bounded by the
+     * handler's limit.
+     */
+    private static final class TagValueCopies
+    {
+        private final long _limit;
+        private long _copied;
+        private boolean _limitErrorReported;
+        private final Map<Long, CachedTagValue> _sharedValues = new HashMap<Long, CachedTagValue>();
+
+        TagValueCopies(long limit)
+        {
+            _limit = Math.max(0, limit);
+        }
+
+        boolean canCopy(@NotNull TiffHandler handler, int byteCount)
+        {
+            if (byteCount <= _limit - _copied)
+                return true;
+            if (!_limitErrorReported) {
+                handler.error("TIFF tag values exceed total copy limit of " + _limit + " bytes; remaining large tags skipped");
+                _limitErrorReported = true;
+            }
+            return false;
+        }
+
+        void charge(int byteCount)
+        {
+            _copied += byteCount;
+        }
+
+        boolean hasShared(int offset, int byteCount)
+        {
+            return _sharedValues.containsKey(key(offset, byteCount));
+        }
+
+        @Nullable
+        Object lookup(int offset, int byteCount, int formatCode)
+        {
+            CachedTagValue cached = _sharedValues.get(key(offset, byteCount));
+            return cached != null && cached.formatCode == formatCode ? cached.value : null;
+        }
+
+        void store(int offset, int byteCount, int formatCode, @NotNull Object value)
+        {
+            _sharedValues.put(key(offset, byteCount), new CachedTagValue(formatCode, value));
+        }
+
+        private static Long key(int offset, int byteCount)
+        {
+            return Long.valueOf(((long)offset << 32) | (byteCount & 0xFFFFFFFFL));
+        }
+    }
+
+    private static final class CachedTagValue
+    {
+        final int formatCode;
+        final Object value;
+
+        CachedTagValue(int formatCode, @NotNull Object value)
+        {
+            this.formatCode = formatCode;
+            this.value = value;
         }
     }
 

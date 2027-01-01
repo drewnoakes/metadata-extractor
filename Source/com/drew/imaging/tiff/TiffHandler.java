@@ -69,6 +69,25 @@ public interface TiffHandler
         return TiffStandard.TIFF;
     }
 
+    /**
+     * Returns the maximum total number of bytes of out-of-line tag values that
+     * {@link TiffReader} may copy during a single IFD walk.
+     * <p>
+     * The default is the length of the data being read: values that do not overlap
+     * cannot sum to more than that, so a larger total can only come from entries
+     * that point into the same bytes repeatedly. Values shared exactly between
+     * entries are copied once and do not count repeatedly against this limit.
+     * Handlers that trust their input and need every overlapping value copied
+     * may return a larger value, or {@link Long#MAX_VALUE} to disable the limit.
+     *
+     * @param dataLength the length of the data being read
+     * @return the maximum total bytes of tag values to copy in one IFD walk
+     */
+    default long getMaxTotalTagValueBytes(long dataLength)
+    {
+        return dataLength;
+    }
+
     boolean tryEnterSubIfd(int tagId);
     boolean hasFollowerIfd();
 
