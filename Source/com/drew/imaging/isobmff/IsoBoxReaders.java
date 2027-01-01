@@ -114,8 +114,10 @@ public final class IsoBoxReaders
 
     /**
      * @param maxBufferedPayload the largest payload read into memory for several readers of one
-     *                           box, for ranges that overlap, or for a range read by position, and
-     *                           the most the walk keeps in all for ranges asked for later
+     *                           box, for a reader that takes it whole
+     *                           ({@link IsoBoxContext#payloadBytes}), for ranges that overlap, or
+     *                           for a range read by position, and the most the walk keeps in all
+     *                           for ranges asked for later
      */
     public IsoBoxReaders(@NotNull IsoBoxLayout layout, @NotNull Iterable<? extends IsoBoxReader> readers, long maxBufferedPayload)
     {
@@ -147,13 +149,17 @@ public final class IsoBoxReaders
 
     /**
      * This walk with another limit: the same layout and readers, and {@code maxBufferedPayload}
-     * as the largest payload read into memory for several readers of one box. This walk is
-     * not changed.
+     * as the largest payload read into memory (see the constructor). This walk is not changed.
      */
     @NotNull
     public IsoBoxReaders withMaxBufferedPayload(long maxBufferedPayload)
     {
         return new IsoBoxReaders(this, maxBufferedPayload);
+    }
+
+    long maxBufferedPayload()
+    {
+        return _maxBufferedPayload;
     }
 
     private void register(IsoBoxReader reader)

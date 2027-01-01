@@ -27,6 +27,15 @@ segments remain peers; no parent is inferred from another segment's type.
 Both implementations use synthetic TIFF and JPEG regression tests to verify
 directory identity and nesting, not just directory names.
 
+## Unicode comments in Java
+
+For an eight-byte UNICODE header, Java starts decoding the text at byte
+offset eight. A UTF-16 byte order mark determines the byte order when
+present. Some writers store big-endian text even in little-endian TIFFs.
+Without a mark, Java treats two leading printable ASCII characters in
+big-endian order as a hint and otherwise defaults to little-endian.
+Unmarked text can be ambiguous. The raw tag bytes remain available.
+
 ## References
 
 - [Exif specifications (CIPA)](https://www.cipa.jp/e/std/std-sec.html)

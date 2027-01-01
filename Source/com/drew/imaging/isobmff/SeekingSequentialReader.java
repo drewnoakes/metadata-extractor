@@ -75,8 +75,8 @@ final class SeekingSequentialReader extends SequentialReader
     @Override
     public byte[] getBytes(int count) throws IOException
     {
-        if (count < 0 || count > _length - _position)
-            throw new EOFException("End of data reached.");
+        validateCount(count);
+        validateAvailableBytes(count);
         byte[] bytes = new byte[count];
         getBytes(bytes, 0, count);
         return bytes;
@@ -85,8 +85,8 @@ final class SeekingSequentialReader extends SequentialReader
     @Override
     public void getBytes(@NotNull byte[] buffer, int offset, int count) throws IOException
     {
-        if (count < 0 || _position + count > _length)
-            throw new EOFException("End of data reached.");
+        validateBufferRange(buffer.length, offset, count);
+        validateAvailableBytes(count);
         if (count > BUFFER_SIZE) {
             _input.read(_position, buffer, offset, count);
             _position += count;
@@ -96,6 +96,12 @@ final class SeekingSequentialReader extends SequentialReader
             fill();
         System.arraycopy(_buffer, (int) (_position - _bufferStart), buffer, offset, count);
         _position += count;
+    }
+
+    private void validateAvailableBytes(int count) throws EOFException
+    {
+        if (count > _length - _position)
+            throw new EOFException("End of data reached.");
     }
 
     @Override

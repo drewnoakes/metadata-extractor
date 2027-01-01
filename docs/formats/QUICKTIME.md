@@ -44,6 +44,8 @@ as .NET.
 
 ## Java-only behavior
 
+- `QuickTimeMetadataReader.readMetadata(SequentialReader)` uses the same walk
+  and buffering as its `InputStream` overload.
 - `QuickTimeVideoDirectory` takes its frame rate from the first entry of `stts`,
   so a track that starts with an odd frame duration reports an odd rate;
   `Mp4VideoDirectory` averages over the media's duration.
