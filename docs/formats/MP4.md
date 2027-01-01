@@ -94,13 +94,16 @@ QuickTime file gets:
   strings (1), JPEG, PNG and BMP data (13, 14, 27), signed integers of one to
   four or of eight bytes (21), unsigned integers of up to four bytes (22),
   32-bit floats (23), and arrays of 32-bit integers (30). An integer of another
-  size is reported as an error.
-- `XMP_` wherever a file-level atom can be adds an XMP directory; Canon's `CNTH`
-  gives `Mp4Directory` the date and time of its Exif thumbnail.
+  size is reported as an error. String, image and array values larger than the
+  walk's buffer limit are skipped with an error.
+- `XMP_` wherever a file-level atom can be, including in top-level `udta`, adds
+  an XMP directory; Canon's `CNTH` at those same paths gives `Mp4Directory` the
+  date and time of its Exif thumbnail.
 - Text, subtitle and timecode tracks get the values of QuickTime's sample
   descriptions (entries of the formats `text`, `tx3g` and `tmcd`; an entry of
   another format, such as `wvtt`, has other fields and is not read) and of the
-  timecode media information atom (`tcmi`).
+  timecode media information atom (`tcmi`). The `tx3g` foreground color is
+  stored as four unsigned 8-bit components in RGBA order.
 
 The boxes inside the first sample entry of a sound or video track are read for
 what they say about the stream. A sound track gets its maximum and average

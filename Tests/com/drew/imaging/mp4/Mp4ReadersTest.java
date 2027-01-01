@@ -22,6 +22,7 @@ package com.drew.imaging.mp4;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
+import com.drew.metadata.mp4.Mp4Directory;
 import com.drew.metadata.mp4.media.Mp4MediaDirectory;
 import com.drew.metadata.mp4.media.Mp4SoundDirectory;
 import com.drew.metadata.mp4.media.Mp4SubtitleDirectory;
@@ -35,6 +36,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -72,6 +74,32 @@ public class Mp4ReadersTest
         assertEquals(3, directory.getTagCount());
         assertEquals(1, directory.getErrorCount());
         assertEquals("Integer size too large: 5", directory.getErrors().iterator().next());
+    }
+
+    @Test
+    public void testMetadataArrayValuesRespectTheBufferLimit()
+    {
+        int oversizedTag = QuickTimeMetadataDirectory.getTagType("com.apple.quicktime.direction.facing");
+        int smallTag = QuickTimeMetadataDirectory.getTagType("com.apple.quicktime.direction.motion");
+        byte[] meta = box("meta", handler("mdta"),
+            box("keys", int32(0), int32(2), key("com.apple.quicktime.direction.facing"), key("com.apple.quicktime.direction.motion")),
+            box("ilst",
+                box(int32(1), box("data", int32(30), int32(0), new byte[20])),
+                box(int32(2), box("data", int32(30), int32(0), int32(-1), int32(0x01020304)))));
+        byte[] bytes = concat(ftyp("qt  "), box("moov", meta));
+        Metadata metadata = new Metadata();
+        Mp4MetadataReader.compile(Mp4MetadataReader.ALL_READERS).withMaxBufferedPayload(16)
+            .read(new ByteArrayInputStream(bytes), Mp4MetadataReader.newRoot(metadata, null));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertFalse(directory.containsTag(oversizedTag));
+        assertArrayEquals(new int[] {-1, 0x01020304}, directory.getIntArray(smallTag));
+
+        Mp4Directory movie = metadata.getFirstDirectoryOfType(Mp4Directory.class);
+        assertEquals(1, movie.getErrorCount());
+        assertEquals("Error reading box 'data': payload of 20 bytes is larger than the 16 bytes that may be read into memory",
+            movie.getErrors().iterator().next());
     }
 
     @Test
@@ -160,7 +188,7 @@ public class Mp4ReadersTest
                 new byte[8], new byte[8], int16(21), int16(0x0002), new byte[3], int16(4), int16(5), int16(6), new byte[] {4}, ascii("Font")))))));
         byte[] subtitle = box("trak", box("mdia", handler("sbtl"), box("minf", box("stbl",
             box("stsd", int32(0), int32(1), box("tx3g", new byte[8], int32(0x40000000), new byte[6], new byte[8], new byte[4],
-                int16(7), new byte[] {1, 12}, int16(1), int16(2), int16(3)))))));
+                int16(7), new byte[] {1, 12}, new byte[] {1, 2, (byte) 240, (byte) 255}))))));
         Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", timecode, text, subtitle))));
 
         Mp4TimecodeDirectory timecodeDirectory = metadata.getFirstDirectoryOfType(Mp4TimecodeDirectory.class);
@@ -187,6 +215,7 @@ public class Mp4ReadersTest
         assertEquals(7, subtitleDirectory.getInt(Mp4SubtitleDirectory.TAG_FONT_IDENTIFIER));
         assertEquals("Bold", subtitleDirectory.getString(Mp4SubtitleDirectory.TAG_FONT_FACE));
         assertEquals(12, subtitleDirectory.getInt(Mp4SubtitleDirectory.TAG_FONT_SIZE));
+        assertArrayEquals(new int[] {1, 2, 240, 255}, subtitleDirectory.getIntArray(Mp4SubtitleDirectory.TAG_FOREGROUND_COLOR));
         assertNoErrors(metadata);
     }
 
