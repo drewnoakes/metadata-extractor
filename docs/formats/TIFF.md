@@ -10,8 +10,7 @@ TIFF ASCII fields may contain multiple NUL-terminated strings (TIFF 6.0,
 pages 15–16), and the field's count includes the terminators. Both
 implementations retain every counted byte, including terminators and any
 later strings. Text and numeric conversions decode the value and use only the
-characters before the first NUL character. References into the GeoTIFF
-`GeoAsciiParams` pool are limited to the bytes before its first NUL.
+characters before the first NUL character.
 
 ## Java parsing behavior
 
@@ -21,7 +20,8 @@ decoded NUL character, including when a charset is supplied. This applies to
 every `StringValue`, not only TIFF values. `Directory` numeric accessors also
 parse only the text before the first NUL for plain `String` values. When integer
 or long parsing fails, the numeric fallback packs the bytes before the first
-zero byte.
+zero byte. References into the GeoTIFF `GeoAsciiParams` pool are limited to
+the bytes before its first NUL.
 
 ## References
 
