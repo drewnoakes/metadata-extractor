@@ -134,10 +134,11 @@ composition or presentation time that does not fit a signed 64-bit number is
 -1 as well.
 
 `Track.getSampleEntry()` gives a sample reader the track's first sample
-description after its size and type, for what the format keeps there and the
-samples need, such as the NAL length size in `avcC` or the keys of a `mebx`
-entry. At most 64 KiB of it are kept, and only for a track a sample reader
-accepts.
+description after its size, type and any 64-bit extended size, for what the
+format keeps there and the samples need, such as the NAL length size in `avcC`
+or the keys of a `mebx` entry. A zero-size entry is tolerated up to the end of
+`stsd`, never past it. At most 64 KiB are kept, and only for a track a sample
+reader accepts. Sample readers must treat the returned array as read-only.
 
 Known limits:
 
