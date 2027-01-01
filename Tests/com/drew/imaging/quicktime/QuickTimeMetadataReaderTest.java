@@ -81,6 +81,20 @@ public class QuickTimeMetadataReaderTest
     }
 
     @Test
+    public void testPreferredVolumePreservesFraction() throws Exception
+    {
+        byte[] bytes = createMovieHeaderBytes();
+        int volumeOffset = FTYP_LENGTH + 16 + 24;
+        bytes[volumeOffset + 1] = (byte)0xFF;
+
+        Metadata metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(bytes));
+        QuickTimeDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeDirectory.class);
+
+        assertNotNull(directory);
+        assertEquals(0.99609375, directory.getDouble(QuickTimeDirectory.TAG_PREFERRED_VOLUME), 0.0);
+    }
+
+    @Test
     public void testReadMetadataFromSequentialReader() throws Exception
     {
         SequentialReader reader = new SequentialByteArrayReader(createMovieHeaderBytes());

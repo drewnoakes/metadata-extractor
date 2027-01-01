@@ -83,6 +83,8 @@ of all zero bits is left out. Each `uuid` box at the top level, in `moov` or in
 MP4 and QuickTime files share these readers, so an MP4 file gets what a
 QuickTime file gets:
 
+- The shared Java `mvhd` reader decodes preferred volume as signed 8.8
+  fixed-point (`0x0100` is full volume).
 - `mvhd` fills `Mp4Directory` with QuickTime's preview, poster, selection and
   current times, which ISO/IEC 14496-12 leaves pre-defined. The video sample
   description gives `Mp4VideoDirectory` the vendor, temporal and spatial quality

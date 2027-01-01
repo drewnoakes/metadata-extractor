@@ -415,7 +415,7 @@ final class Mp4Readers
         directory.setRational(Mp4Directory.TAG_DURATION_SECONDS, new Rational(duration, timescale));
         directory.setIntArray(Mp4Directory.TAG_TRANSFORMATION_MATRIX, matrix);
         directory.setDouble(Mp4Directory.TAG_PREFERRED_RATE, ((rate & 0xFFFF0000) >> 16) + (rate & 0x0000FFFF) / Math.pow(2, 4));
-        directory.setDouble(Mp4Directory.TAG_PREFERRED_VOLUME, ((volume & 0xFF00) >> 8) + (volume & 0x00FF) / Math.pow(2, 2));
+        directory.setDouble(Mp4Directory.TAG_PREFERRED_VOLUME, volume / 256.0);
         directory.setLong(Mp4Directory.TAG_PREVIEW_TIME, previewTime);
         directory.setLong(Mp4Directory.TAG_PREVIEW_DURATION, previewDuration);
         directory.setLong(Mp4Directory.TAG_POSTER_TIME, posterTime);
