@@ -694,6 +694,8 @@ public class OlympusMakernoteDescriptor extends TagDescriptor<OlympusMakernoteDi
         int[] obj = _directory.getIntArray(TAG_WB_MODE);
         if (obj == null)
             return null;
+        if (obj.length < 2)
+            return super.getDescription(TAG_WB_MODE);
 
         String val = String.format("%d %d", obj[0], obj[1]);
 
@@ -729,6 +731,8 @@ public class OlympusMakernoteDescriptor extends TagDescriptor<OlympusMakernoteDi
         int[] values = _directory.getIntArray(TAG_RED_BALANCE);
         if (values == null)
             return null;
+        if (values.length == 0)
+            return super.getDescription(TAG_RED_BALANCE);
 
         short value = (short)values[0];
 
@@ -741,6 +745,8 @@ public class OlympusMakernoteDescriptor extends TagDescriptor<OlympusMakernoteDi
         int[] values = _directory.getIntArray(TAG_BLUE_BALANCE);
         if (values == null)
             return null;
+        if (values.length == 0)
+            return super.getDescription(TAG_BLUE_BALANCE);
 
         short value = (short)values[0];
 
@@ -922,9 +928,12 @@ public class OlympusMakernoteDescriptor extends TagDescriptor<OlympusMakernoteDi
     @Nullable
     public String getSpecialModeDescription()
     {
-        long[] values = (long[])_directory.getObject(TAG_SPECIAL_MODE);
-        if (values==null)
+        Object value = _directory.getObject(TAG_SPECIAL_MODE);
+        if (value == null)
             return null;
+        if (!(value instanceof long[]))
+            return super.getDescription(TAG_SPECIAL_MODE);
+        long[] values = (long[])value;
         if (values.length < 1)
             return "";
         StringBuilder desc = new StringBuilder();

@@ -102,6 +102,9 @@ public class OlympusRawDevelopmentMakernoteDescriptor extends TagDescriptor<Olym
         if (((v >> 1) & 1) != 0) sb.append("Noise Filter, ");
         if (((v >> 2) & 1) != 0) sb.append("Noise Filter (ISO Boost), ");
 
+        if (sb.length() == 0)
+            return "Unknown (" + value + ")";
+
         return sb.substring(0, sb.length() - 2);
     }
 
@@ -147,6 +150,9 @@ public class OlympusRawDevelopmentMakernoteDescriptor extends TagDescriptor<Olym
         if (((v >> 5) & 1) != 0) sb.append("Color Space, ");
         if (((v >> 6) & 1) != 0) sb.append("High Function, ");
         if (((v >> 7) & 1) != 0) sb.append("Noise Reduction, ");
+
+        if (sb.length() == 0)
+            return "Unknown (" + value + ")";
 
         return sb.substring(0, sb.length() - 2);
     }

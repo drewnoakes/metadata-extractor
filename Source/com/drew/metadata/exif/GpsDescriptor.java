@@ -126,13 +126,15 @@ public class GpsDescriptor extends TagDescriptor<GpsDirectory>
     {
         // time in hour, min, sec
         Rational[] timeComponents = _directory.getRationalArray(TAG_TIME_STAMP);
+        if (timeComponents == null)
+            return null;
+        if (timeComponents.length < 3)
+            return super.getDescription(TAG_TIME_STAMP);
         DecimalFormat df = new DecimalFormat("00.000");
-        return timeComponents == null
-            ? null
-            : String.format("%02d:%02d:%s UTC",
-                timeComponents[0].intValue(),
-                timeComponents[1].intValue(),
-                df.format(timeComponents[2].doubleValue()));
+        return String.format("%02d:%02d:%s UTC",
+            timeComponents[0].intValue(),
+            timeComponents[1].intValue(),
+            df.format(timeComponents[2].doubleValue()));
     }
 
     @Nullable

@@ -434,6 +434,9 @@ public class OlympusCameraSettingsMakernoteDescriptor extends TagDescriptor<Olym
         if (((v >> 4) & 1) != 0) sb.append("Forced On, ");
         if (((v >> 5) & 1) != 0) sb.append("2nd Curtain, ");
 
+        if (sb.length() == 0)
+            return "Unknown (" + value + ")";
+
         return sb.substring(0, sb.length() - 2);
     }
 
@@ -948,6 +951,8 @@ public class OlympusCameraSettingsMakernoteDescriptor extends TagDescriptor<Olym
         int[] values = _directory.getIntArray(TagNoiseFilter);
         if (values == null)
             return null;
+        if (values.length < 3)
+            return super.getDescription(TagNoiseFilter);
 
         String join = String.format("%d %d %d", values[0], values[1], values[2]);
 
@@ -982,6 +987,8 @@ public class OlympusCameraSettingsMakernoteDescriptor extends TagDescriptor<Olym
         int[] values = _directory.getIntArray(TagPictureModeEffect);
         if (values == null)
             return null;
+        if (values.length < 3)
+            return super.getDescription(TagPictureModeEffect);
 
         String key = String.format("%d %d %d", values[0], values[1], values[2]);
         if (key.equals("0 0 0"))
@@ -1019,6 +1026,8 @@ public class OlympusCameraSettingsMakernoteDescriptor extends TagDescriptor<Olym
         int[] values = _directory.getIntArray(TagArtFilterEffect);
         if (values == null)
             return null;
+        if (values.length == 0)
+            return super.getDescription(TagArtFilterEffect);
 
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < values.length; i++) {
@@ -1090,6 +1099,8 @@ public class OlympusCameraSettingsMakernoteDescriptor extends TagDescriptor<Olym
         int[] values = _directory.getIntArray(TagColorCreatorEffect);
         if (values == null)
             return null;
+        if (values.length == 0)
+            return super.getDescription(TagColorCreatorEffect);
 
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < values.length; i++) {
@@ -1147,7 +1158,8 @@ public class OlympusCameraSettingsMakernoteDescriptor extends TagDescriptor<Olym
             }
         }
 
-        a.append(", Shot ").append(values[1]);
+        if (values.length >= 2)
+            a.append(", Shot ").append(values[1]);
 
         return a.toString();
     }
@@ -1182,7 +1194,7 @@ public class OlympusCameraSettingsMakernoteDescriptor extends TagDescriptor<Olym
                 break;
         }
 
-        return String.format("%s, Shot %d", a, values[1]);
+        return values.length < 2 ? a : String.format("%s, Shot %d", a, values[1]);
     }
 
     @Nullable

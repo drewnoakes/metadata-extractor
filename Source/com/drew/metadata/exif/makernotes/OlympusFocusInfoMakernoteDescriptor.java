@@ -176,9 +176,14 @@ public class OlympusFocusInfoMakernoteDescriptor extends TagDescriptor<OlympusFo
         int[] values = _directory.getIntArray(TagManualFlash);
         if (values == null)
             return null;
+        if (values.length == 0)
+            return super.getDescription(TagManualFlash);
 
         if ((short)values[0] == 0)
             return "Off";
+
+        if (values.length < 2)
+            return "On";
 
         if ((short)values[1] == 1)
             return "Full";
@@ -208,9 +213,13 @@ public class OlympusFocusInfoMakernoteDescriptor extends TagDescriptor<OlympusFo
         byte[] values = _directory.getByteArray(TagImageStabilization);
         if (values == null)
             return null;
+        if (values.length < 4)
+            return super.getDescription(TagImageStabilization);
 
         if((values[0] | values[1] | values[2] | values[3]) == 0x0)
             return "Off";
+        if (values.length < 44)
+            return "On";
         return "On, " + ((values[43] & 1) > 0 ? "Mode 1" : "Mode 2");
     }
 }

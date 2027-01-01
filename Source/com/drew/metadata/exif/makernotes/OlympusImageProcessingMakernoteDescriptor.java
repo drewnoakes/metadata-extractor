@@ -110,6 +110,9 @@ public class OlympusImageProcessingMakernoteDescriptor extends TagDescriptor<Oly
         if (((v >> 1) & 1) != 0) sb.append("Noise Filter, ");
         if (((v >> 2) & 1) != 0) sb.append("Noise Filter (ISO Boost), ");
 
+        if (sb.length() == 0)
+            return "Unknown (" + value + ")";
+
         return sb.substring(0, sb.length() - 2);
     }
 
