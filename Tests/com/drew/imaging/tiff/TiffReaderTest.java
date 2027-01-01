@@ -281,32 +281,31 @@ public class TiffReaderTest
     }
 
     @Test
-    public void testIptcValueSharedByManyEntriesIsReadOnce() throws Exception
+    public void testIptcValueSharedByManyEntriesIsBounded() throws Exception
     {
         // Issue #819: many entries pointing at one block must not parse it once per entry.
-        // With a one-byte shift the ranges cross instead of matching. Every tenth entry then starts
-        // past the last accepted block, so it is read, as a plain byte array because it no longer starts
-        // like IPTC data.
-        int[] shifts = { 0, 1 };
-        int[] expectedErrors = { 49, 45 };
-        for (int s = 0; s < shifts.length; s++) {
-            final int shift = shifts[s];
-            final int entries = 50;
-            byte[] iptc = { 0x1C, 0x02, 0x78, 0x00, 0x05, 'h', 'e', 'l', 'l', 'o' };
-            int blockOffset = 8 + 2 + entries * 12 + 4;
-            ByteBuffer data = createTiff(blockOffset + iptc.length + entries);
-            data.putShort((short)entries);
-            for (int i = 0; i < entries; i++)
-                putTag(data, ExifDirectoryBase.TAG_IPTC_NAA, 7, iptc.length, blockOffset + i * shift);
-            data.putInt(0);
-            data.put(iptc);
+        // Repeats are read, with an error each, until they total the data length, and are then skipped.
+        final int entries = 50;
+        byte[] iptc = new byte[200];
+        iptc[0] = 0x1C;
+        iptc[1] = 0x02;
+        iptc[2] = 0x78;
+        iptc[4] = (byte)(iptc.length - 5);
+        int blockOffset = 8 + 2 + entries * 12 + 4;
+        ByteBuffer data = createTiff(blockOffset + iptc.length);
+        data.putShort((short)entries);
+        for (int i = 0; i < entries; i++)
+            putTag(data, ExifDirectoryBase.TAG_IPTC_NAA, 7, iptc.length, blockOffset);
+        data.putInt(0);
+        data.put(iptc);
 
-            Metadata metadata = readTiff(data);
+        Metadata metadata = readTiff(data);
 
-            assertEquals(1, metadata.getDirectoriesOfType(IptcDirectory.class).size());
-            assertEquals("hello", metadata.getFirstDirectoryOfType(IptcDirectory.class).getString(IptcDirectory.TAG_CAPTION));
-            assertEquals(expectedErrors[s], countErrors(metadata, "overlaps data already read"));
-        }
+        int repeatsRead = data.capacity() / iptc.length;
+        assertEquals(4, repeatsRead);
+        assertEquals(1 + repeatsRead, metadata.getDirectoriesOfType(IptcDirectory.class).size());
+        assertEquals(repeatsRead, countErrors(metadata, "Tag 0x83BB: its value (200 bytes at offset 614) overlaps data already read for tag 0x83BB in Exif IFD0"));
+        assertEquals(entries - 1 - repeatsRead, countErrors(metadata, "and overlapping values already total the data length"));
     }
 
     @Test
@@ -337,10 +336,11 @@ public class TiffReaderTest
         assertEquals(1, metadata.getDirectoriesOfType(CanonMakernoteDirectory.class).size());
         assertEquals("ABCDEFG", metadata.getFirstDirectoryOfType(CanonMakernoteDirectory.class).getString(CanonMakernoteDirectory.TAG_CANON_IMAGE_TYPE));
         assertEquals(entries - 1, countErrors(metadata, "overlaps data already read for tag 0x927C in Exif SubIFD"));
+        assertTrue(countErrors(metadata, "repeats a structure already read") > 0);
     }
 
     @Test
-    public void testCrossingValuesAreReported() throws Exception
+    public void testCrossingValuesAreReportedAndRead() throws Exception
     {
         // Two 8-byte rationals placed four bytes apart, as some cameras write them.
         ByteBuffer data = createTiff(8 + 2 + 2 * 12 + 4 + 12);
@@ -354,8 +354,9 @@ public class TiffReaderTest
 
         ExifIFD0Directory ifd0 = metadata.getFirstDirectoryOfType(ExifIFD0Directory.class);
         assertEquals(72, ifd0.getInt(ExifDirectoryBase.TAG_X_RESOLUTION));
-        assertFalse(ifd0.containsTag(ExifDirectoryBase.TAG_Y_RESOLUTION));
-        assertHasError(metadata, "Ignored tag 0x011B: its value (8 bytes at offset 42) overlaps data already read for tag 0x011A in Exif IFD0");
+        assertEquals(1, ifd0.getInt(ExifDirectoryBase.TAG_Y_RESOLUTION));
+        assertHasError(metadata, "Tag 0x011B: its value (8 bytes at offset 42) overlaps data already read for tag 0x011A in Exif IFD0");
+        assertEquals(0, countErrors(metadata, "Ignored"));
     }
 
     private static ByteBuffer createTiff(int size)

@@ -387,7 +387,8 @@ public class ExifTiffHandler extends DirectoryTiffHandler
         // Custom processing for the Makernote tag
         if (tagId == ExifSubIFDDirectory.TAG_MAKERNOTE && _currentDirectory instanceof ExifSubIFDDirectory) {
             // The makernote's own values are read within its range, so it is a container rather than a single value.
-            context.enterContainer(tagOffset, byteCount, tagId, getCurrentDirectoryName());
+            if (!tryEnterContainer(context, tagId, tagOffset, byteCount))
+                return true;
             try {
                 return processMakernote(context, tagOffset, tiffHeaderOffset, reader);
             } finally {
@@ -450,36 +451,28 @@ public class ExifTiffHandler extends DirectoryTiffHandler
         if (_currentDirectory instanceof OlympusMakernoteDirectory) {
             switch (tagId) {
                 case OlympusMakernoteDirectory.TAG_EQUIPMENT:
-                    pushDirectory(OlympusEquipmentMakernoteDirectory.class);
-                    processEmbeddedIfd(context, tagId, tagOffset, byteCount, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusEquipmentMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_CAMERA_SETTINGS:
-                    pushDirectory(OlympusCameraSettingsMakernoteDirectory.class);
-                    processEmbeddedIfd(context, tagId, tagOffset, byteCount, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusCameraSettingsMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_RAW_DEVELOPMENT:
-                    pushDirectory(OlympusRawDevelopmentMakernoteDirectory.class);
-                    processEmbeddedIfd(context, tagId, tagOffset, byteCount, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusRawDevelopmentMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_RAW_DEVELOPMENT_2:
-                    pushDirectory(OlympusRawDevelopment2MakernoteDirectory.class);
-                    processEmbeddedIfd(context, tagId, tagOffset, byteCount, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusRawDevelopment2MakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_IMAGE_PROCESSING:
-                    pushDirectory(OlympusImageProcessingMakernoteDirectory.class);
-                    processEmbeddedIfd(context, tagId, tagOffset, byteCount, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusImageProcessingMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_FOCUS_INFO:
-                    pushDirectory(OlympusFocusInfoMakernoteDirectory.class);
-                    processEmbeddedIfd(context, tagId, tagOffset, byteCount, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusFocusInfoMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_RAW_INFO:
-                    pushDirectory(OlympusRawInfoMakernoteDirectory.class);
-                    processEmbeddedIfd(context, tagId, tagOffset, byteCount, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusRawInfoMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_MAIN_INFO:
-                    pushDirectory(OlympusMakernoteDirectory.class);
-                    processEmbeddedIfd(context, tagId, tagOffset, byteCount, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
             }
         }
@@ -565,17 +558,36 @@ public class ExifTiffHandler extends DirectoryTiffHandler
 
     /** Processes an IFD stored within a tag's value, treating the value as a container for the IFD's own values. */
     private void processEmbeddedIfd(final @NotNull TiffReaderContext context,
+                                    final @NotNull Class<? extends Directory> directoryClass,
                                     final int tagId,
                                     final int tagOffset,
                                     final int byteCount,
                                     final int tiffHeaderOffset) throws IOException
     {
-        context.enterContainer(tagOffset, byteCount, tagId, getCurrentDirectoryName());
+        if (!tryEnterContainer(context, tagId, tagOffset, byteCount))
+            return;
         try {
+            pushDirectory(directoryClass);
             TiffReader.processIfd(this, context, tagOffset, tiffHeaderOffset);
         } finally {
             context.exitContainer();
         }
+    }
+
+    /**
+     * Opens a tag's value as a container whose contents the walk is about to read, unless it repeats a container
+     * already read, in which case reports an error and returns {@code false}.
+     */
+    private boolean tryEnterContainer(final @NotNull TiffReaderContext context,
+                                      final int tagId,
+                                      final int tagOffset,
+                                      final int byteCount)
+    {
+        if (context.enterContainer(tagOffset, byteCount, tagId, getCurrentDirectoryName()))
+            return true;
+        error(String.format("Ignored tag 0x%04X: its value (%d bytes at offset %d) repeats a structure already read",
+            tagId, byteCount, tagOffset));
+        return false;
     }
 
     private static void processBinary(@NotNull final Directory directory, final int tagValueOffset, @NotNull final RandomAccessReader reader, final int byteCount, final Boolean isSigned, final int arrayLength) throws IOException

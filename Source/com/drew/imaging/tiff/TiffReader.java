@@ -383,23 +383,31 @@ public class TiffReader
     }
 
     /**
-     * Claims an out-of-line value's bytes for the walk, so that no byte is read as a value more than once.
-     * Reports an error and returns {@code false} if the value overlaps one already read.
+     * Claims an out-of-line value's bytes for the walk and reports any overlap with data already read.
+     * An overlapping value is still read while overlapping values total no more than the data length, so no
+     * byte is read as a value more than twice in aggregate. Returns {@code false} if the value should be skipped.
      */
     private static boolean tryClaimValue(@NotNull TiffHandler handler,
                                          @NotNull TiffReaderContext context,
                                          int tagId,
                                          int tagValueOffset,
                                          int byteCount,
-                                         int inlineValueSize)
+                                         int inlineValueSize) throws IOException
     {
         if (byteCount <= inlineValueSize)
             return true;
         String conflict = context.claimValue(tagValueOffset, byteCount, tagId, handler.getCurrentDirectoryName());
         if (conflict == null)
             return true;
+        if (context.tryReadOverlap(byteCount)) {
+            handler.error(String.format(
+                "Tag 0x%04X: its value (%d bytes at offset %d) overlaps data already read for %s",
+                tagId, byteCount, tagValueOffset, conflict));
+            return true;
+        }
         handler.error(String.format(
-            "Ignored tag 0x%04X: its value (%d bytes at offset %d) overlaps data already read for %s",
+            "Ignored tag 0x%04X: its value (%d bytes at offset %d) overlaps data already read for %s, " +
+                "and overlapping values already total the data length",
             tagId, byteCount, tagValueOffset, conflict));
         return false;
     }

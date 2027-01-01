@@ -23,6 +23,7 @@ import com.drew.lang.RandomAccessReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
 
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashSet;
@@ -37,11 +38,14 @@ import java.util.TreeMap;
  * {@link TiffReader#processTiff} creates one context per walk. Pass the same instance to nested
  * {@link TiffReader#processIfd} calls so the whole walk shares its state.
  * <p>
- * The context records the byte range of every out-of-line tag value read during the walk. Two values may
- * not share any byte, so each byte of the data is read as a value at most once, however many IFD entries
- * point at it. A tag whose value is itself a structure the walk descends into, such as a makernote, is a
- * <em>container</em>: while it is open, values inside it may be read, but once it closes its whole range
- * is claimed and later values may not overlap it.
+ * The context records the byte range of every out-of-line tag value read during the walk, so that values
+ * which overlap data already read can be reported. Such values are still read, because writers commonly declare
+ * values longer than they are, but only until overlapping values total the data length, so a small file
+ * cannot consume memory far beyond its size however many IFD entries point at the same data.
+ * <p>
+ * A tag whose value is itself a structure the walk descends into, such as a makernote, is a <em>container</em>:
+ * while it is open, values inside it may be read, but once it closes its whole range is claimed. A container
+ * that exactly repeats one already read is not read again.
  */
 public final class TiffReaderContext
 {
@@ -62,6 +66,9 @@ public final class TiffReaderContext
     /** Containers currently being processed, innermost first. */
     @NotNull
     private final Deque<Range> _openContainers = new ArrayDeque<Range>();
+
+    /** How many more bytes of overlapping values may be read; set to the data length when first needed. */
+    private long _overlapBytesRemaining = -1;
 
     /**
      * @param reader the reader from which the walk reads the TIFF data, including any nested IFDs
@@ -124,6 +131,28 @@ public final class TiffReaderContext
     }
 
     /**
+     * Allows a value that overlaps data already read to be read anyway, if the total length of such values stays
+     * within the data length. Writers commonly declare values longer than they are, so overlaps are usually
+     * harmless, but unlimited re-reading would let a small file consume memory far beyond its size.
+     *
+     * @param length the number of bytes in the overlapping value
+     * @return {@code true} if the value may be read; once this returns {@code false}, it does so for the rest of
+     *         the walk
+     * @throws IOException if the data length cannot be determined
+     */
+    public boolean tryReadOverlap(int length) throws IOException
+    {
+        if (_overlapBytesRemaining < 0)
+            _overlapBytesRemaining = _reader.getLength();
+        if (length > _overlapBytesRemaining) {
+            _overlapBytesRemaining = 0;
+            return false;
+        }
+        _overlapBytesRemaining -= length;
+        return true;
+    }
+
+    /**
      * Marks a value claimed by {@link #claimValue} as a container, whose contents the walk is about to read.
      * Values inside it may be claimed until the matching {@link #exitContainer()}, after which its whole range
      * is claimed.
@@ -132,15 +161,21 @@ public final class TiffReaderContext
      * @param length the number of bytes in the container
      * @param tagId the tag whose value is the container
      * @param directoryName the name of the directory the tag belongs to, or {@code null} if unknown
+     * @return {@code true} if the container is open and its contents should be read, or {@code false} if it exactly
+     *         repeats a container already read, in which case it is not opened
      */
-    public void enterContainer(int offset, int length, int tagId, @Nullable String directoryName)
+    public boolean enterContainer(int offset, int length, int tagId, @Nullable String directoryName)
     {
         long start = _reader.toUnshiftedOffset(offset);
         long end = start + Math.max(0, length);
+        Range closed = _closedContainers.get(start);
+        if (closed != null && closed.end == end)
+            return false;
         Range value = _values.get(start);
         if (value != null && value.end == end)
             _values.remove(start);
         _openContainers.push(new Range(start, end, tagId, directoryName));
+        return true;
     }
 
     /** Closes the innermost container opened by {@link #enterContainer}, claiming its whole range. */
