@@ -24,6 +24,7 @@ import com.drew.imaging.isobmff.IsoBoxIterator;
 import com.drew.imaging.isobmff.IsoBoxReader;
 import com.drew.imaging.isobmff.IsoBoxReaders;
 import com.drew.imaging.isobmff.IsoInput;
+import com.drew.imaging.isobmff.IsoSamples;
 import com.drew.lang.SequentialReader;
 import com.drew.lang.StreamReader;
 import com.drew.lang.annotations.NotNull;
@@ -51,6 +52,15 @@ public class Mp4MetadataReader
 
     /** The reader in {@link #ALL_READERS} for {@code udta} boxes, for callers that read them their own way. */
     public static final IsoBoxReader USER_DATA_READER = Mp4Readers.USER_DATA_READER;
+
+    /**
+     * Adds the transform from the video frame to the photo, and the dimensions it refers to, to
+     * the directory of an Apple Live Photo's movie. Not among {@link #ALL_READERS}, which make
+     * that directory from {@code moov} alone: this reader takes the track's sample from
+     * {@code mdat}, which Apple writes before {@code moov}, so a stream is kept in memory that far.
+     * The first sample is the one read; a track of more than 16 is reported, as {@link IsoSamples} does.
+     */
+    public static final IsoBoxReader LIVE_PHOTO_TRANSFORM_READER = IsoSamples.readers(new LivePhotoSampleReader(), 16);
 
     private static final IsoBoxReaders DEFAULT_READERS = compile(ALL_READERS);
 
