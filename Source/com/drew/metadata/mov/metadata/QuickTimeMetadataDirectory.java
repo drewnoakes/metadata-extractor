@@ -24,6 +24,7 @@ import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.mov.QuickTimeDirectory;
 
 import java.util.HashMap;
+import java.util.Map;
 
 /**
  * @author Payton Garland
@@ -72,6 +73,14 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
     public static final int TAG_SPATIAL_FORMAT_VERSION  = 0x0521;
     public static final int TAG_SPATIAL_AGGRESSORS_SEEN = 0x0522;
 
+    /**
+     * The keys of a {@code keys} box that have no tag of their own, with their values as text, as
+     * a {@code List<KeyValuePair>} in the order of the file: a vendor's keys, such as
+     * {@code com.android.version}, next to the Apple keys the tags cover. Only textual and
+     * numeric values are kept.
+     */
+    public static final int TAG_OTHER_KEYS              = 0x0600;
+
     public QuickTimeMetadataDirectory()
     {
         this.setDescriptor(new QuickTimeMetadataDescriptor(this));
@@ -91,6 +100,19 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
     public static Integer getTagType(@NotNull String key)
     {
         return _tagIntegerMap.get(key);
+    }
+
+    private static final HashMap<Integer, String> _tagKeyMap = new HashMap<Integer, String>();
+
+    /**
+     * The key a tag is read from, the reverse of {@link #getTagType}: the key of a {@code keys}
+     * box, such as {@code com.apple.quicktime.make}, or the atom type of an iTunes-style list,
+     * such as {@code ©nam}. {@code null} for a tag no key maps to.
+     */
+    @Nullable
+    public static String getKey(int tagType)
+    {
+        return _tagKeyMap.get(tagType);
     }
 
     static
@@ -213,6 +235,7 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
         _tagIntegerMap.put("©too", 0x044F);
         _tagIntegerMap.put("©trk", 0x0450);
         _tagIntegerMap.put("©wrt", 0x0451);
+        _tagIntegerMap.put("xid ", 0x0452);
 
         _tagNameMap.put(TAG_ALBUM, "Album");
         _tagNameMap.put(TAG_ARTIST, "Artist");
@@ -249,6 +272,10 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
         _tagNameMap.put(TAG_PIXEL_DENSITY, "Pixel Density");
         _tagNameMap.put(TAG_SPATIAL_FORMAT_VERSION, "Spatial Format Version");
         _tagNameMap.put(TAG_SPATIAL_AGGRESSORS_SEEN, "Spatial Aggressors Seen");
+        _tagNameMap.put(TAG_OTHER_KEYS, "Other Keys");
+
+        for (Map.Entry<String, Integer> entry : _tagIntegerMap.entrySet())
+            _tagKeyMap.put(entry.getValue(), entry.getKey());
 
         _tagNameMap.put(0x0400, "iTunes Info");
         _tagNameMap.put(0x0401, "Parent Short Title");
@@ -332,6 +359,7 @@ public class QuickTimeMetadataDirectory extends QuickTimeDirectory
         _tagNameMap.put(0x044F, "Encoder");
         _tagNameMap.put(0x0450, "Track");
         _tagNameMap.put(0x0451, "Composer");
+        _tagNameMap.put(0x0452, "Vendor Identifier");
     }
 
     @Override
