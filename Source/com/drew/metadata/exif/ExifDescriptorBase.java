@@ -1254,8 +1254,8 @@ public abstract class ExifDescriptorBase<T extends Directory> extends TagDescrip
         return getIndexedDescription(TAG_GAIN_CONTROL,
             "None",
             "Low gain up",
-            "Low gain down",
             "High gain up",
+            "Low gain down",
             "High gain down"
         );
     }
