@@ -20,13 +20,16 @@
 package com.drew.imaging.mp4;
 
 import com.drew.imaging.quicktime.QuickTimeMetadataReader;
+import com.drew.lang.KeyValuePair;
 import com.drew.lang.Rational;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
+import com.drew.metadata.Tag;
 import com.drew.metadata.mov.QuickTimeDirectory;
 import com.drew.metadata.mov.metadata.QuickTimeLivePhotoDirectory;
 import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
 import com.drew.metadata.mp4.Mp4Directory;
+import com.drew.metadata.mp4.media.Mp4HintDirectory;
 import com.drew.metadata.mp4.media.Mp4MediaDirectory;
 import com.drew.metadata.mp4.media.Mp4MetaDirectory;
 import com.drew.metadata.mp4.media.Mp4SoundDirectory;
@@ -40,6 +43,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -126,6 +131,236 @@ public class Mp4ReadersTest
     }
 
     @Test
+    public void testITunesValuesRespectTheBufferLimit() throws Exception
+    {
+        byte[] ilst = box("ilst",
+            box("covr", box("data", int32(0), int32(0), new byte[20])),
+            box("aART", box("data", int32(0), int32(0), new byte[20])),
+            box("xid ", box("data", int32(1), int32(0), new byte[20])),
+            box("tmpo", box("data", int32(21), int32(0), int16(120))));
+        byte[] meta = box("meta", int32(0), handler("mdir"), ilst);
+        byte[] bytes = concat(ftyp("M4A "), box("moov", box("udta", meta)));
+        Metadata metadata = new Metadata();
+        Mp4MetadataReader.compile(Mp4MetadataReader.ALL_READERS).withMaxBufferedPayload(16)
+            .read(new ByteArrayInputStream(bytes), Mp4MetadataReader.newRoot(metadata, null));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertFalse(directory.containsTag(tag("covr")));
+        assertFalse(directory.containsTag(tag("aART")));
+        assertFalse(directory.containsTag(tag("xid ")));
+        assertEquals(Integer.valueOf(120), directory.getObject(tag("tmpo")));
+
+        Mp4Directory movie = metadata.getFirstDirectoryOfType(Mp4Directory.class);
+        assertEquals(3, movie.getErrorCount());
+        for (String error : movie.getErrors())
+            assertEquals("Error reading box 'data': payload of 20 bytes is larger than the 16 bytes that may be read into memory", error);
+    }
+
+    @Test
+    public void testKeysWithoutATagAreKeptByName() throws Exception
+    {
+        // a vendor's text, a float, an integer and a binary value, which is left out; then a key with a tag
+        byte[] meta = box("meta",
+            handler("mdta"),
+            box("keys", int32(0), int32(5), key("com.android.version"), key("com.example.score"), key("com.example.count"),
+                key("com.example.blob"), key("com.apple.quicktime.make")),
+            box("ilst",
+                box(int32(1), box("data", int32(1), int32(0), ascii("14"))),
+                box(int32(2), box("data", int32(23), int32(0), ByteBuffer.allocate(4).putFloat(0.75f).array())),
+                box(int32(3), box("data", int32(21), int32(0), int16(0xFFFE))),
+                box(int32(4), box("data", int32(13), int32(0), new byte[] {1, 2, 3})),
+                box(int32(5), box("data", int32(1), int32(0), ascii("Apple")))));
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", meta))));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        @SuppressWarnings("unchecked")
+        List<KeyValuePair> pairs = (List<KeyValuePair>) directory.getObject(QuickTimeMetadataDirectory.TAG_OTHER_KEYS);
+        assertNotNull(pairs);
+        assertEquals(3, pairs.size());
+        assertEquals("com.android.version", pairs.get(0).getKey());
+        assertEquals("14", pairs.get(0).getValue().toString());
+        assertEquals("com.android.version: 14\ncom.example.score: 0.75\ncom.example.count: -2",
+            directory.getDescription(QuickTimeMetadataDirectory.TAG_OTHER_KEYS));
+        assertEquals("Other Keys", directory.getTagName(QuickTimeMetadataDirectory.TAG_OTHER_KEYS));
+        assertEquals("Apple", directory.getString(QuickTimeMetadataDirectory.TAG_MAKE));
+        assertEquals(2, directory.getTagCount());
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testATagKnowsTheKeyItIsReadFrom() throws Exception
+    {
+        byte[] meta = box("meta", handler("mdta"), box("keys", int32(0), int32(1), key("com.apple.quicktime.make")),
+            box("ilst", box(int32(1), box("data", int32(1), int32(0), ascii("Apple")))));
+        byte[] list = box("meta", int32(0), handler("mdir"), box("ilst", box("\u00A9nam", box("data", int32(1), int32(0), ascii("Title")))));
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", meta, box("udta", list)))));
+
+        List<String> keys = new ArrayList<String>();
+        for (QuickTimeMetadataDirectory directory : metadata.getDirectoriesOfType(QuickTimeMetadataDirectory.class)) {
+            for (Tag tag : directory.getTags())
+                keys.add(QuickTimeMetadataDirectory.getKey(tag.getTagType()) + "=" + tag.getDescription());
+        }
+        assertEquals("[com.apple.quicktime.make=Apple, \u00A9nam=Title]", keys.toString());
+        assertEquals(Integer.valueOf(QuickTimeMetadataDirectory.TAG_MAKE), QuickTimeMetadataDirectory.getTagType("com.apple.quicktime.make"));
+        assertNull(QuickTimeMetadataDirectory.getKey(QuickTimeMetadataDirectory.TAG_OTHER_KEYS));
+        assertNull(QuickTimeMetadataDirectory.getKey(QuickTimeDirectory.TAG_MAJOR_BRAND));
+    }
+
+    @Test
+    public void testOnlyKeysAreKeptByName() throws Exception
+    {
+        // an iTunes-style list names its values by atom types, not by keys
+        byte[] list = box("meta", int32(0), handler("mdir"), box("ilst", box("zzzz", box("data", int32(1), int32(0), ascii("text")))));
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("M4A "), box("moov", box("udta", list)))));
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertEquals(0, directory.getTagCount());
+
+        // without a key that has no tag, there is no list
+        byte[] keys = box("meta", handler("mdta"), box("keys", int32(0), int32(1), key("com.apple.quicktime.make")),
+            box("ilst", box(int32(1), box("data", int32(1), int32(0), ascii("Apple")))));
+        metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", keys))));
+        assertFalse(metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class).containsTag(QuickTimeMetadataDirectory.TAG_OTHER_KEYS));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testIntegersOfAFixedSizeAndDoublesAreRead() throws Exception
+    {
+        String[] keys = {"make", "model", "software", "rating.user", "direction.facing", "direction.motion", "displayname", "pixeldensity", "location.role"};
+        byte[][] entries = new byte[keys.length][];
+        for (int i = 0; i < keys.length; i++)
+            entries[i] = key("com.apple.quicktime." + keys[i]);
+        byte[] meta = box("meta",
+            handler("mdta"),
+            box("keys", int32(0), int32(keys.length), concat(entries)),
+            box("ilst",
+                box(int32(1), box("data", int32(65), int32(0), new byte[] {(byte) 0xFE})),
+                box(int32(2), box("data", int32(66), int32(0), int16(0xFFFE))),
+                box(int32(3), box("data", int32(67), int32(0), int32(0xFFFFFFFEL))),
+                box(int32(4), box("data", int32(74), int32(0), int32(0xFFFFFFFFL), int32(0xFFFFFFFEL))),
+                box(int32(5), box("data", int32(75), int32(0), new byte[] {(byte) 0xFE})),
+                box(int32(6), box("data", int32(76), int32(0), int16(0xFFFE))),
+                box(int32(7), box("data", int32(77), int32(0), int32(0xFFFFFFFEL))),
+                box(int32(8), box("data", int32(78), int32(0), int32(1), int32(2))),
+                box(int32(9), box("data", int32(24), int32(0), ByteBuffer.allocate(8).putDouble(-26.125).array()))));
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", meta))));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertEquals(Integer.valueOf(-2), directory.getObject(tag("com.apple.quicktime.make")));
+        assertEquals(Integer.valueOf(-2), directory.getObject(tag("com.apple.quicktime.model")));
+        assertEquals(Integer.valueOf(-2), directory.getObject(tag("com.apple.quicktime.software")));
+        assertEquals(Long.valueOf(-2), directory.getObject(tag("com.apple.quicktime.rating.user")));
+        assertEquals(Integer.valueOf(0xFE), directory.getObject(tag("com.apple.quicktime.direction.facing")));
+        assertEquals(Integer.valueOf(0xFFFE), directory.getObject(tag("com.apple.quicktime.direction.motion")));
+        assertEquals(Long.valueOf(0xFFFFFFFEL), directory.getObject(tag("com.apple.quicktime.displayname")));
+        assertEquals(Long.valueOf(0x100000002L), directory.getObject(tag("com.apple.quicktime.pixeldensity")));
+        assertEquals(Double.valueOf(-26.125), directory.getObject(tag("com.apple.quicktime.location.role")));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testAValueThatIsNotAsLongAsItsTypeIsReported() throws Exception
+    {
+        byte[] meta = box("meta",
+            handler("mdta"),
+            box("keys", int32(0), int32(3), key("com.apple.quicktime.make"), key("com.apple.quicktime.model"), key("com.apple.quicktime.software")),
+            box("ilst",
+                box(int32(1), box("data", int32(66), int32(0), int32(1))),
+                box(int32(2), box("data", int32(78), int32(0), int32(1))),
+                box(int32(3), box("data", int32(24), int32(0), int32(1)))));
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", meta))));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertEquals(0, directory.getTagCount());
+        assertEquals("[Invalid size of a value of type 66: 4, Invalid size of a value of type 78: 4, Invalid size of a value of type 24: 4]",
+            directory.getErrors().toString());
+    }
+
+    @Test
+    public void testITunesValuesAreReadByTheirType() throws Exception
+    {
+        byte[] ilst = box("ilst",
+            box("trkn", box("data", int32(0), int32(0), int16(0), int16(3), int16(12), int16(0))),
+            box("disk", box("data", int32(0), int32(0), int16(0), int16(1), int16(2))),
+            box("gnre", box("data", int32(0), int32(0), int16(18))),
+            box("cpil", box("data", int32(21), int32(0), new byte[] {1})),
+            box("tmpo", box("data", int32(21), int32(0), int16(120))),
+            box("plID", box("data", int32(21), int32(0), int32(1), int32(2))),
+            box("covr", box("data", int32(13), int32(0), new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF})),
+            box("©day", box("data", int32(1), int32(0), "2005 \u00e9t\u00e9".getBytes(StandardCharsets.UTF_8))),
+            box("xid ", box("data", int32(1), int32(0), ascii("Label:isrc:USABC0500001"))));
+        byte[] meta = box("meta", int32(0), handler("mdir"), ilst);
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("M4A "), box("moov", box("udta", meta)))));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertArrayEquals(new int[] {3, 12}, directory.getIntArray(tag("trkn")));
+        assertEquals("3 12", directory.getDescription(tag("trkn")));
+        assertArrayEquals(new int[] {1, 2}, directory.getIntArray(tag("disk")));
+        assertEquals(Integer.valueOf(18), directory.getObject(tag("gnre")));
+        assertEquals(Integer.valueOf(1), directory.getObject(tag("cpil")));
+        assertEquals(Integer.valueOf(120), directory.getObject(tag("tmpo")));
+        assertEquals(Long.valueOf(0x100000002L), directory.getObject(tag("plID")));
+        assertArrayEquals(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF}, directory.getByteArray(tag("covr")));
+        assertEquals("2005 \u00e9t\u00e9", directory.getString(tag("©day")));
+        assertEquals("Label:isrc:USABC0500001", directory.getString(tag("xid ")));
+        assertEquals("Vendor Identifier", directory.getTagName(tag("xid ")));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testITunesValuesWithoutATypeAreReadByTheirAtom() throws Exception
+    {
+        // an implicit type: flags and IDs are integers, artwork is its bytes, anything else is text as before
+        byte[] ilst = box("ilst",
+            box("cpil", box("data", int32(0), int32(0), new byte[] {1})),
+            box("tmpo", box("data", int32(0), int32(0), int16(120))),
+            box("cnID", box("data", int32(0), int32(0), int32(0xFFFFFFFE))),
+            box("covr", box("data", int32(0), int32(0), new byte[] {(byte) 0x89, 'P', 'N', 'G'})),
+            box("trkn", box("data", int32(0), int32(0), int16(0), int16(3))),
+            box("©nam", box("data", int32(0), int32(0), ascii("Title"))));
+        byte[] meta = box("meta", int32(0), handler("mdir"), ilst);
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("M4A "), box("moov", box("udta", meta)))));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertEquals(Integer.valueOf(1), directory.getObject(tag("cpil")));
+        assertEquals(Integer.valueOf(120), directory.getObject(tag("tmpo")));
+        assertEquals(Long.valueOf(0xFFFFFFFEL), directory.getObject(tag("cnID")));
+        assertArrayEquals(new byte[] {(byte) 0x89, 'P', 'N', 'G'}, directory.getByteArray(tag("covr")));
+        // too short for a number and a count: left as it was read before
+        assertTrue(directory.getObject(tag("trkn")) instanceof String);
+        assertEquals("Title", directory.getString(tag("©nam")));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testAnITunesIntegerOfAnInvalidSizeIsReported() throws Exception
+    {
+        byte[] ilst = box("ilst", box("tmpo", box("data", int32(21), int32(0), new byte[] {0, 0, 120})), box("cpil", box("data", int32(21), int32(0), new byte[5])));
+        byte[] meta = box("meta", int32(0), handler("mdir"), ilst);
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("M4A "), box("moov", box("udta", meta)))));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertEquals(Integer.valueOf(120), directory.getObject(tag("tmpo")));
+        assertFalse(directory.containsTag(tag("cpil")));
+        assertEquals("[Invalid signed integer size: 5]", directory.getErrors().toString());
+    }
+
+    private static int tag(String key)
+    {
+        Integer tag = QuickTimeMetadataDirectory.getTagType(key);
+        assertNotNull(key, tag);
+        return tag;
+    }
+
+    @Test
     public void testAMetaWithAnotherHandlerAddsNoDirectory() throws Exception
     {
         byte[] meta = box("meta", handler("xxxx"), box("ilst", box(int32(1), box("data", int32(1), int32(0), ascii("x")))));
@@ -159,6 +394,27 @@ public class Mp4ReadersTest
         Mp4SoundDirectory soundDirectory = metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class);
         assertNotNull(soundDirectory);
         assertEquals(44100d, soundDirectory.getDouble(Mp4SoundDirectory.TAG_AUDIO_SAMPLE_RATE), 0d);
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testTheLanguageIsReadFromPackedLettersAndFromAMacintoshCode() throws Exception
+    {
+        // 'deu' as three packed letters, 11 (Japanese) and 0 (English) as Macintosh codes, then two that name no language
+        int[] codes = {(4 << 10) | (5 << 5) | 21, 11, 0, 0x7FFF, 100};
+        String[] handlers = {"vide", "soun", "text", "sbtl", "hint"};
+        byte[][] tracks = new byte[codes.length][];
+        for (int i = 0; i < codes.length; i++) {
+            byte[] mdhd = box("mdhd", int32(0), int32(EPOCH_1904), int32(EPOCH_1904), int32(600), int32(600), int16(codes[i]), int16(0));
+            tracks[i] = box("trak", box("mdia", mdhd, handler(handlers[i])));
+        }
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp("qt  "), box("moov", tracks))));
+
+        assertEquals("deu", metadata.getFirstDirectoryOfType(Mp4VideoDirectory.class).getString(Mp4MediaDirectory.TAG_LANGUAGE_CODE));
+        assertEquals("jpn", metadata.getFirstDirectoryOfType(Mp4SoundDirectory.class).getString(Mp4MediaDirectory.TAG_LANGUAGE_CODE));
+        assertEquals("eng", metadata.getFirstDirectoryOfType(Mp4TextDirectory.class).getString(Mp4MediaDirectory.TAG_LANGUAGE_CODE));
+        assertFalse(metadata.getFirstDirectoryOfType(Mp4SubtitleDirectory.class).containsTag(Mp4MediaDirectory.TAG_LANGUAGE_CODE));
+        assertFalse(metadata.getFirstDirectoryOfType(Mp4HintDirectory.class).containsTag(Mp4MediaDirectory.TAG_LANGUAGE_CODE));
         assertNoErrors(metadata);
     }
 

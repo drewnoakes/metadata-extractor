@@ -23,12 +23,14 @@ import com.drew.imaging.isobmff.IsoBoxContext;
 import com.drew.imaging.isobmff.IsoStandardLayout;
 import com.drew.imaging.isobmff.IsoBoxReader;
 import com.drew.imaging.isobmff.IsoBoxReaders;
+import com.drew.imaging.isobmff.IsoLanguageCode;
 import com.drew.imaging.jpeg.JpegMetadataReader;
 import com.drew.imaging.jpeg.JpegProcessingException;
 import com.drew.lang.ByteArrayReader;
 import com.drew.lang.ByteTrie;
 import com.drew.lang.Charsets;
 import com.drew.lang.DateUtil;
+import com.drew.lang.KeyValuePair;
 import com.drew.lang.Rational;
 import com.drew.lang.SequentialByteArrayReader;
 import com.drew.lang.SequentialReader;
@@ -37,6 +39,7 @@ import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
+import com.drew.metadata.StringValue;
 import com.drew.metadata.exif.ExifDirectoryBase;
 import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.exif.ExifReader;
@@ -997,11 +1000,23 @@ final class Mp4Readers
         @NotNull
         final QuickTimeMetadataDirectory directory;
         final List<String> keys = new ArrayList<String>();
+        @Nullable
+        List<KeyValuePair> otherKeys;
 
         Meta(@NotNull String handler, @NotNull QuickTimeMetadataDirectory directory)
         {
             this.handler = handler;
             this.directory = directory;
+        }
+
+        /** Adds a key that has no tag and its value to the directory's {@link QuickTimeMetadataDirectory#TAG_OTHER_KEYS}. */
+        void addOtherKey(@NotNull String key, @NotNull String value)
+        {
+            if (otherKeys == null) {
+                otherKeys = new ArrayList<KeyValuePair>();
+                directory.setObject(QuickTimeMetadataDirectory.TAG_OTHER_KEYS, otherKeys);
+            }
+            otherKeys.add(new KeyValuePair(key, new StringValue(value.getBytes(Charsets.UTF_8), Charsets.UTF_8)));
         }
     }
 
@@ -1057,62 +1072,156 @@ final class Mp4Readers
         }
         Integer tag = QuickTimeMetadataDirectory.getTagType(key);
         long payloadSize = box.box().payloadSize;
-        if (tag == null || payloadSize < 8)
+        boolean list = meta.handler.equals(HANDLER_METADATA_DIRECTORY);
+        if (payloadSize < 8 || tag == null && list)
             return;
         SequentialReader reader = box.payload();
         long length = payloadSize - 8;
-        if (meta.handler.equals(HANDLER_METADATA_DIRECTORY)) {
-            // 4 bytes: type indicator, 4 bytes: locale indicator
-            reader.skip(8);
-            meta.directory.setString(tag, new String(box.payloadBytes()));
-            return;
-        }
         int type = reader.getInt32();
         // 4 bytes: locale indicator
         reader.skip(4);
+        Object value = list ? readListValue(key, type, box, reader, length) : null;
+        if (value == null)
+            value = readValue(meta.directory, type, box, reader, length, list);
+        if (value == null)
+            return;
+        if (tag == null) {
+            // a key without a tag of its own is kept by name, if its value is text or a number
+            if (value instanceof String || value instanceof Number)
+                meta.addOtherKey(key, value.toString());
+            return;
+        }
+        meta.directory.setObject(tag, value);
+        Mp4Directory file = directory(box);
+        if (!list && file != null && key.equals(KEY_LOCATION) && value instanceof String)
+            readLocation((String) value, file);
+    }
+
+    /**
+     * The value of a {@code data} atom by its type indicator, or {@code null} for a type that is
+     * not read and for a value whose size does not fit its type, which is reported in
+     * {@code directory}. A value of a type that is not read is the text of its bytes instead
+     * when {@code textIfUnknown} is set.
+     */
+    @Nullable
+    private static Object readValue(@NotNull QuickTimeMetadataDirectory directory, int type, @NotNull IsoBoxContext box,
+                                    @NotNull SequentialReader reader, long length, boolean textIfUnknown) throws IOException
+    {
         switch (type) {
             case 1:
-                meta.directory.setString(tag, new String(box.payloadBytes(), Charsets.UTF_8));
-                break;
+                return new String(box.payloadBytes(), Charsets.UTF_8);
             case 13:
             case 14:
             case 27:
-                meta.directory.setByteArray(tag, box.payloadBytes());
-                break;
+                return box.payloadBytes();
             case 21:
-                if (length == 8) {
-                    meta.directory.setLong(tag, reader.getInt64());
-                    break;
-                }
+                if (length == 8)
+                    return reader.getInt64();
                 if (length < 1 || length > 4) {
-                    meta.directory.addError("Invalid signed integer size: " + length);
-                    break;
+                    directory.addError("Invalid signed integer size: " + length);
+                    return null;
                 }
                 int signed = reader.getInt8();
                 for (int i = 1; i < length; i++)
                     signed = (signed << 8) | reader.getUInt8();
-                meta.directory.setInt(tag, signed);
-                break;
+                return signed;
             case 22:
                 if (length > 4) {
-                    meta.directory.addError("Integer size too large: " + length);
-                    break;
+                    directory.addError("Integer size too large: " + length);
+                    return null;
                 }
                 int integer = 0;
                 for (int i = 0; i < length; i++)
                     integer = (integer << 8) | reader.getUInt8();
-                meta.directory.setInt(tag, integer);
-                break;
+                return integer;
             case 23:
-                meta.directory.setFloat(tag, reader.getFloat32());
-                break;
+                return reader.getFloat32();
+            case 24:
+                if (length != 8) {
+                    directory.addError("Invalid size of a value of type " + type + ": " + length);
+                    return null;
+                }
+                return reader.getDouble64();
+            case 65:
+            case 66:
+            case 67:
+            case 74:
+            case 75:
+            case 76:
+            case 77:
+            case 78:
+                return readSizedInteger(directory, type, reader, length);
             case 30:
                 ByteBuffer bytes = ByteBuffer.wrap(box.payloadBytes());
                 int[] value = new int[bytes.remaining() / 4];
                 bytes.asIntBuffer().get(value);
-                meta.directory.setIntArray(tag, value);
-                break;
+                return value;
+            default:
+                return textIfUnknown ? new String(box.payloadBytes()) : null;
         }
+    }
+
+    /**
+     * The integer types of one size each: 65, 66, 67 and 74 are signed and of 8, 16, 32 and 64
+     * bits, 75 to 78 unsigned and as wide. A value an {@code int} holds is an {@code Integer},
+     * a wider one a {@code Long}, which for 64 unsigned bits holds the bits.
+     */
+    @Nullable
+    private static Number readSizedInteger(@NotNull QuickTimeMetadataDirectory directory, int type,
+                                           @NotNull SequentialReader reader, long length) throws IOException
+    {
+        boolean signed = type < 75;
+        int size = 1 << (type == 74 ? 3 : signed ? type - 65 : type - 75);
+        if (length != size) {
+            directory.addError("Invalid size of a value of type " + type + ": " + length);
+            return null;
+        }
+        long value = signed ? reader.getInt8() : reader.getUInt8();
+        for (int i = 1; i < size; i++)
+            value = (value << 8) | reader.getUInt8();
+        if (size < 4 || signed && size == 4)
+            return (int) value;
+        return value;
+    }
+
+    /** The key of {@code keys} under which Apple writes the ISO 6709 location that {@code udta} has in {@code ©xyz}. */
+    private static final String KEY_LOCATION = "com.apple.quicktime.location.ISO6709";
+
+    /** iTunes list atoms whose value without a type is a small unsigned integer: flags, counts and IDs. */
+    private static final List<String> LIST_INTEGERS = Arrays.asList(
+        "cpil", "pgap", "pcst", "hdvd", "stik", "rtng", "akID", "sfID", "atID", "cnID", "geID", "plID", "tmpo", "tvsn", "tves");
+
+    /**
+     * The values of an iTunes-style list that its atom's type tells how to read and not the type
+     * indicator of {@code data}: artwork is its bytes whatever the indicator says, and with the
+     * implicit type 0 {@code trkn} and {@code disk} hold a number and a count, {@code gnre} a
+     * genre number, and the flags and IDs an unsigned integer.
+     *
+     * @return the value, or {@code null} where the type indicator decides
+     */
+    @Nullable
+    private static Object readListValue(@NotNull String key, int type, @NotNull IsoBoxContext box,
+                                        @NotNull SequentialReader reader, long length) throws IOException
+    {
+        if (key.equals("covr"))
+            return box.payloadBytes();
+        if (type != 0)
+            return null;
+        if (key.equals("trkn") || key.equals("disk")) {
+            if (length < 6)
+                return null;
+            reader.skip(2);
+            return new int[] {reader.getUInt16(), reader.getUInt16()};
+        }
+        boolean integer = key.equals("gnre") ? length == 2 : length >= 1 && length <= 4 && LIST_INTEGERS.contains(key);
+        if (!integer)
+            return null;
+        long value = 0;
+        for (int i = 0; i < length; i++)
+            value = (value << 8) | reader.getUInt8();
+        if (length < 4)
+            return (int) value;
+        return value;
     }
 
     /** ISO 6709 Annex H: latitude, longitude and an optional altitude, each signed; the string ends with a slash. */
@@ -1267,11 +1376,7 @@ final class Mp4Readers
             header.modificationTime = version == 1 ? reader.getInt64() : reader.getUInt32();
             header.timeScale = version == 1 ? (long) reader.getInt32() : reader.getUInt32();
             header.duration = version == 1 ? reader.getInt64() : reader.getUInt32();
-            int bits = reader.getInt16();
-            // three 5-bit letters, each offset by 0x60; all zero is no language, which some QuickTime files write
-            if ((bits & 0x7FFF) != 0)
-                header.language = new String(new char[] {
-                    (char) (((bits & 0x7C00) >> 10) + 0x60), (char) (((bits & 0x03E0) >> 5) + 0x60), (char) ((bits & 0x001F) + 0x60)});
+            header.language = IsoLanguageCode.decode(reader.getUInt16() & 0x7FFF);
             return header;
         }
 

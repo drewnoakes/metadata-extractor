@@ -155,7 +155,7 @@ public final class IsoSamples
         /**
          * The language from {@code mdia/mdhd} as stored: three 5-bit letters of ISO 639-2/T
          * (0x55C4 is {@code und}), or a QuickTime Macintosh language code below 0x400; -1 if
-         * not read.
+         * not read. {@link IsoLanguageCode#decode} gives the ISO 639-2/T code for either.
          */
         public int getLanguageCode()
         {

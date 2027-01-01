@@ -74,8 +74,13 @@ or `musi`, gets one media directory of the matching type (`Mp4SoundDirectory`,
 `Mp4TimecodeDirectory`, `Mp4SubtitleDirectory`, `Mp4MusicDirectory`); tracks of
 other handler types get none. Media header values are kept per track, so a track
 without `mdhd` does not take the values of the track before it, and the track's
-`mdhd` is applied whether it comes before or after its `hdlr`. A language code
-of all zero bits is left out. Each `uuid` box at the top level, in `moov` or in
+`mdhd` is applied whether it comes before or after its `hdlr`. The language of
+`mdhd` is read as an ISO 639-2/T code (`Mp4MediaDirectory.TAG_LANGUAGE_CODE`)
+from either of its two forms, which `IsoLanguageCode` decodes: three letters
+packed into 15 bits, or, as QuickTime writes it, a Macintosh language code
+below 0x400, where 0 is English and 11 Japanese. A field that names no
+language is left out: an unassigned Macintosh code, 0x7FFF (unspecified), or
+packed values that are not letters. Each `uuid` box at the top level, in `moov` or in
 `trak` gets one `Mp4UuidBoxDirectory`.
 
 ## What Java reads from QuickTime's side of the format
@@ -95,9 +100,30 @@ QuickTime file gets:
   also when none of its values has a tag. Value types read from `mdta`: UTF-8
   strings (1), JPEG, PNG and BMP data (13, 14, 27), signed integers of one to
   four or of eight bytes (21), unsigned integers of up to four bytes (22),
-  32-bit floats (23), and arrays of 32-bit integers (30). An integer of another
-  size is reported as an error. String, image and array values larger than the
-  walk's buffer limit are skipped with an error.
+  32-bit floats (23), 64-bit floats (24), arrays of 32-bit integers (30), and
+  the integers of one size each: signed of 8, 16, 32 and 64 bits (65, 66, 67,
+  74) and unsigned of the same widths (75 to 78). An integer an `int` holds is
+  set as one and a wider one as a `long`, which for type 78 holds the 64 bits.
+  An integer of another size, and a value of the types 24 and 65 to 78 that is
+  not as long as its type, is reported as an error.
+- A key of `keys` without a tag, such as `com.android.version`, is
+  kept by name in `QuickTimeMetadataDirectory.TAG_OTHER_KEYS`: a list of
+  `KeyValuePair` in the order of the file, as `PngDirectory` keeps textual
+  chunks, with the value as text. Only values that are text or a number are
+  kept; a directory without such a key has no list.
+  `QuickTimeMetadataDirectory.getKey(tag)` is the reverse of `getTagType(key)`,
+  so that every value of the directory can be named as the file names it.
+- The values of an iTunes-style list (`mdir`) are read by the same type
+  indicator, so text is UTF-8 and a flag, count or ID with an integer type is a
+  number (`cpil`, `tmpo`, `stik`, `plID` and others). Where the indicator is 0,
+  the implicit type, the atom decides: `trkn` and `disk` are a number and a
+  count as two integers, `gnre` is a genre number, the flag and ID atoms are an
+  unsigned integer of up to four bytes, and anything else is text. `covr` is the
+  bytes of the image whatever its indicator says. A value of a type that is not
+  read is kept as the text of its bytes, as all values of such a list were
+  before. `xid ` is the vendor identifier.
+- String, image and variable-length array values larger than the walk's buffer
+  limit are skipped with an error.
 - `XMP_` wherever a file-level atom can be, including in top-level `udta`, adds
   an XMP directory; Canon's `CNTH` at those same paths gives `Mp4Directory` the
   date and time of its Exif thumbnail.
@@ -148,8 +174,13 @@ are read in all three forms, degrees (`+48.8577`), degrees and minutes
 (`+4851.462`), and degrees, minutes and seconds (`+485127.72`), told apart by
 the number of digits before the decimal marker, a point or a comma, and stored
 in degrees. When the string has a third coordinate, `Mp4Directory.TAG_ALTITUDE`
-holds it. When a file has several such boxes, the first with coordinates gives
-all three values and the others are not read.
+holds it. Apple writes the same string as the value of the key
+`com.apple.quicktime.location.ISO6709` of a `meta` with keys and values, and it
+is read from there in the same way; the string itself stays in
+`QuickTimeMetadataDirectory.TAG_LOCATION_ISO6709`. When a file has several
+locations, the first with coordinates gives all three values and the others
+are not read. `QuickTimeMetadataReader` gives these three values to no
+directory, as the QuickTime directories have no tags for them.
 
 ## Java UUID payloads
 
