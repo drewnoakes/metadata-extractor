@@ -336,7 +336,7 @@ public class TiffReaderTest
 
         assertEquals(1, metadata.getDirectoriesOfType(CanonMakernoteDirectory.class).size());
         assertEquals("ABCDEFG", metadata.getFirstDirectoryOfType(CanonMakernoteDirectory.class).getString(CanonMakernoteDirectory.TAG_CANON_IMAGE_TYPE));
-        assertEquals(entries - 1, countErrors(metadata, "overlaps data already read for tag 0x927C"));
+        assertEquals(entries - 1, countErrors(metadata, "overlaps data already read for tag 0x927C in Exif SubIFD"));
     }
 
     @Test
@@ -355,7 +355,7 @@ public class TiffReaderTest
         ExifIFD0Directory ifd0 = metadata.getFirstDirectoryOfType(ExifIFD0Directory.class);
         assertEquals(72, ifd0.getInt(ExifDirectoryBase.TAG_X_RESOLUTION));
         assertFalse(ifd0.containsTag(ExifDirectoryBase.TAG_Y_RESOLUTION));
-        assertHasError(metadata, "Ignored tag 0x011B: its value (8 bytes at offset 42) overlaps data already read for tag 0x011A");
+        assertHasError(metadata, "Ignored tag 0x011B: its value (8 bytes at offset 42) overlaps data already read for tag 0x011A in Exif IFD0");
     }
 
     private static ByteBuffer createTiff(int size)

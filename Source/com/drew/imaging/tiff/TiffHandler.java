@@ -97,6 +97,18 @@ public interface TiffHandler
     void warn(@NotNull String message);
     void error(@NotNull String message);
 
+    /**
+     * Gets the name of the directory that tags are currently being read into, used to identify tags in diagnostics,
+     * since tag IDs are only unique within a directory.
+     *
+     * @return the directory's name, or {@code null} if the handler has none
+     */
+    @Nullable
+    default String getCurrentDirectoryName()
+    {
+        return null;
+    }
+
     void setByteArray(int tagId, @NotNull byte[] bytes);
     void setString(int tagId, @NotNull StringValue string);
     void setRational(int tagId, @NotNull Rational rational);

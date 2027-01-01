@@ -387,7 +387,7 @@ public class ExifTiffHandler extends DirectoryTiffHandler
         // Custom processing for the Makernote tag
         if (tagId == ExifSubIFDDirectory.TAG_MAKERNOTE && _currentDirectory instanceof ExifSubIFDDirectory) {
             // The makernote's own values are read within its range, so it is a container rather than a single value.
-            context.enterContainer(tagOffset, byteCount, tagId);
+            context.enterContainer(tagOffset, byteCount, tagId, getCurrentDirectoryName());
             try {
                 return processMakernote(context, tagOffset, tiffHeaderOffset, reader);
             } finally {
@@ -570,7 +570,7 @@ public class ExifTiffHandler extends DirectoryTiffHandler
                                     final int byteCount,
                                     final int tiffHeaderOffset) throws IOException
     {
-        context.enterContainer(tagOffset, byteCount, tagId);
+        context.enterContainer(tagOffset, byteCount, tagId, getCurrentDirectoryName());
         try {
             TiffReader.processIfd(this, context, tagOffset, tiffHeaderOffset);
         } finally {

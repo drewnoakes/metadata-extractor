@@ -21,6 +21,7 @@ package com.drew.imaging.tiff;
 
 import com.drew.lang.RandomAccessReader;
 import com.drew.lang.annotations.NotNull;
+import com.drew.lang.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -44,26 +45,23 @@ import java.util.TreeMap;
  */
 public final class TiffReaderContext
 {
-    /** Returned by {@link #claimValue} when the range was free and is now claimed. */
-    public static final int CLAIMED = -1;
-
     @NotNull
     private final RandomAccessReader _reader;
 
     @NotNull
     private final Set<Integer> _visitedIfdOffsets = new HashSet<Integer>();
 
-    /** Claimed value ranges, keyed by absolute start, each value holding {end, tagId}. Ranges are disjoint. */
+    /** Claimed value ranges, keyed by absolute start. Ranges are disjoint. */
     @NotNull
-    private final TreeMap<Long, long[]> _values = new TreeMap<Long, long[]>();
+    private final TreeMap<Long, Range> _values = new TreeMap<Long, Range>();
 
-    /** Ranges of closed containers, keyed by absolute start, each value holding {end, tagId}. Ranges are disjoint. */
+    /** Ranges of closed containers, keyed by absolute start. Ranges are disjoint. */
     @NotNull
-    private final TreeMap<Long, long[]> _closedContainers = new TreeMap<Long, long[]>();
+    private final TreeMap<Long, Range> _closedContainers = new TreeMap<Long, Range>();
 
-    /** Containers currently being processed, innermost first, each holding {start, end, tagId}. */
+    /** Containers currently being processed, innermost first. */
     @NotNull
-    private final Deque<long[]> _openContainers = new ArrayDeque<long[]>();
+    private final Deque<Range> _openContainers = new ArrayDeque<Range>();
 
     /**
      * @param reader the reader from which the walk reads the TIFF data, including any nested IFDs
@@ -101,25 +99,28 @@ public final class TiffReaderContext
      * @param offset the offset of the value within the reader
      * @param length the number of bytes in the value
      * @param tagId the tag whose value this is, reported if a later value overlaps it
-     * @return {@link #CLAIMED} if the range is now claimed, otherwise the ID of the tag whose value or container
-     *         it overlaps
+     * @param directoryName the name of the directory the tag belongs to, since tag IDs are only unique within a
+     *                      directory, or {@code null} if unknown
+     * @return {@code null} if the range is now claimed, otherwise a description of the tag whose value or container
+     *         it overlaps, such as {@code "tag 0x927C in Exif SubIFD"}
      */
-    public int claimValue(int offset, int length, int tagId)
+    @Nullable
+    public String claimValue(int offset, int length, int tagId, @Nullable String directoryName)
     {
         if (length <= 0)
-            return CLAIMED;
+            return null;
         long start = _reader.toUnshiftedOffset(offset);
         long end = start + length;
 
         // Report the enclosing container in preference to a value inside it.
-        long[] conflict = findOverlap(_closedContainers, start, end);
+        Range conflict = findOverlap(_closedContainers, start, end);
         if (conflict == null)
             conflict = findOverlap(_values, start, end);
         if (conflict != null)
-            return (int)conflict[1];
+            return conflict.describe();
 
-        _values.put(start, new long[] { end, tagId });
-        return CLAIMED;
+        _values.put(start, new Range(start, end, tagId, directoryName));
+        return null;
     }
 
     /**
@@ -130,50 +131,79 @@ public final class TiffReaderContext
      * @param offset the offset of the container within the reader
      * @param length the number of bytes in the container
      * @param tagId the tag whose value is the container
+     * @param directoryName the name of the directory the tag belongs to, or {@code null} if unknown
      */
-    public void enterContainer(int offset, int length, int tagId)
+    public void enterContainer(int offset, int length, int tagId, @Nullable String directoryName)
     {
         long start = _reader.toUnshiftedOffset(offset);
         long end = start + Math.max(0, length);
-        long[] value = _values.get(start);
-        if (value != null && value[0] == end)
+        Range value = _values.get(start);
+        if (value != null && value.end == end)
             _values.remove(start);
-        _openContainers.push(new long[] { start, end, tagId });
+        _openContainers.push(new Range(start, end, tagId, directoryName));
     }
 
     /** Closes the innermost container opened by {@link #enterContainer}, claiming its whole range. */
     public void exitContainer()
     {
-        long[] container = _openContainers.pop();
-        long start = container[0];
-        long end = container[1];
+        Range container = _openContainers.pop();
+        long start = container.start;
+        long end = container.end;
         if (end <= start)
             return;
 
         // Closed containers may overlap containers nested in them, so merge into one disjoint range.
-        Map.Entry<Long, long[]> entry;
+        Map.Entry<Long, Range> entry;
         while ((entry = firstOverlap(_closedContainers, start, end)) != null) {
             _closedContainers.remove(entry.getKey());
-            start = Math.min(start, entry.getKey());
-            end = Math.max(end, entry.getValue()[0]);
+            start = Math.min(start, entry.getValue().start);
+            end = Math.max(end, entry.getValue().end);
         }
-        _closedContainers.put(start, new long[] { end, container[2] });
+        _closedContainers.put(start, new Range(start, end, container.tagId, container.directoryName));
     }
 
-    private static long[] findOverlap(@NotNull TreeMap<Long, long[]> ranges, long start, long end)
+    @Nullable
+    private static Range findOverlap(@NotNull TreeMap<Long, Range> ranges, long start, long end)
     {
-        Map.Entry<Long, long[]> entry = firstOverlap(ranges, start, end);
+        Map.Entry<Long, Range> entry = firstOverlap(ranges, start, end);
         return entry == null ? null : entry.getValue();
     }
 
-    private static Map.Entry<Long, long[]> firstOverlap(@NotNull TreeMap<Long, long[]> ranges, long start, long end)
+    @Nullable
+    private static Map.Entry<Long, Range> firstOverlap(@NotNull TreeMap<Long, Range> ranges, long start, long end)
     {
-        Map.Entry<Long, long[]> before = ranges.floorEntry(start);
-        if (before != null && before.getValue()[0] > start)
+        Map.Entry<Long, Range> before = ranges.floorEntry(start);
+        if (before != null && before.getValue().end > start)
             return before;
-        Map.Entry<Long, long[]> after = ranges.higherEntry(start);
+        Map.Entry<Long, Range> after = ranges.higherEntry(start);
         if (after != null && after.getKey() < end)
             return after;
         return null;
+    }
+
+    /** A claimed byte range and the tag that claimed it. */
+    private static final class Range
+    {
+        final long start;
+        final long end;
+        final int tagId;
+        @Nullable
+        final String directoryName;
+
+        Range(long start, long end, int tagId, @Nullable String directoryName)
+        {
+            this.start = start;
+            this.end = end;
+            this.tagId = tagId;
+            this.directoryName = directoryName;
+        }
+
+        @NotNull
+        String describe()
+        {
+            return directoryName == null
+                ? String.format("tag 0x%04X", tagId)
+                : String.format("tag 0x%04X in %s", tagId, directoryName);
+        }
     }
 }

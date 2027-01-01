@@ -395,12 +395,12 @@ public class TiffReader
     {
         if (byteCount <= inlineValueSize)
             return true;
-        int conflictingTagId = context.claimValue(tagValueOffset, byteCount, tagId);
-        if (conflictingTagId == TiffReaderContext.CLAIMED)
+        String conflict = context.claimValue(tagValueOffset, byteCount, tagId, handler.getCurrentDirectoryName());
+        if (conflict == null)
             return true;
         handler.error(String.format(
-            "Ignored tag 0x%04X: its value (%d bytes at offset %d) overlaps data already read for tag 0x%04X",
-            tagId, byteCount, tagValueOffset, conflictingTagId));
+            "Ignored tag 0x%04X: its value (%d bytes at offset %d) overlaps data already read for %s",
+            tagId, byteCount, tagValueOffset, conflict));
         return false;
     }
 
