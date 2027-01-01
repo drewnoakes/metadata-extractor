@@ -27,8 +27,6 @@ import com.drew.lang.annotations.Nullable;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.HashSet;
-import java.util.Set;
 
 /**
  * Processes TIFF-formatted data, calling into client code via that {@link TiffHandler} interface.
@@ -96,8 +94,7 @@ public class TiffReader
             }
         }
 
-        Set<Integer> processedIfdOffsets = new HashSet<Integer>();
-        processIfd(handler, reader, processedIfdOffsets, firstIfdOffset, tiffHeaderOffset, isBigTiff);
+        processIfd(handler, new TiffReaderContext(reader), firstIfdOffset, tiffHeaderOffset, isBigTiff);
     }
 
     /**
@@ -120,39 +117,36 @@ public class TiffReader
      *
      *
      * @param handler the {@link com.drew.imaging.tiff.TiffHandler} that will coordinate processing and accept read values
-     * @param reader the {@link com.drew.lang.RandomAccessReader} from which the data should be read
-     * @param processedIfdOffsets the set of visited IFD offsets, to avoid revisiting the same IFD in an endless loop
-     * @param ifdOffset the offset within <code>reader</code> at which the IFD data starts
-     * @param tiffHeaderOffset the offset within <code>reader</code> at which the TIFF header starts
+     * @param context the state of the current walk, including the reader and the visited IFD offsets that prevent endless loops
+     * @param ifdOffset the offset within the context's reader at which the IFD data starts
+     * @param tiffHeaderOffset the offset within the context's reader at which the TIFF header starts
      * @throws IOException an error occurred while accessing the required data
      */
     public static void processIfd(@NotNull final TiffHandler handler,
-                                  @NotNull final RandomAccessReader reader,
-                                  @NotNull final Set<Integer> processedIfdOffsets,
+                                  @NotNull final TiffReaderContext context,
                                   final int ifdOffset,
                                   final int tiffHeaderOffset) throws IOException
     {
-        processIfd(handler, reader, processedIfdOffsets, ifdOffset, tiffHeaderOffset, false);
+        processIfd(handler, context, ifdOffset, tiffHeaderOffset, false);
     }
 
     /**
      * Processes classic TIFF or BigTIFF IFDs using depth-first, stack-based traversal.
      *
      * @param handler the handler that coordinates processing and accepts read values
-     * @param reader the reader from which the data should be read
-     * @param processedIfdOffsets the visited IFD offsets
+     * @param context the state of the current walk, including the reader and the visited IFD offsets
      * @param ifdOffset the offset at which the IFD starts
      * @param tiffHeaderOffset the offset at which the TIFF header starts
      * @param isBigTiff whether to use 8-byte counts and offsets and 20-byte entries
      * @throws IOException an error occurred while accessing the required data
      */
     public static void processIfd(@NotNull final TiffHandler handler,
-                                  @NotNull final RandomAccessReader reader,
-                                  @NotNull final Set<Integer> processedIfdOffsets,
+                                  @NotNull final TiffReaderContext context,
                                   final int ifdOffset,
                                   final int tiffHeaderOffset,
                                   final boolean isBigTiff) throws IOException
     {
+        final RandomAccessReader reader = context.getReader();
         final int tagCountSize = isBigTiff ? 8 : 2;
         final int entrySize = isBigTiff ? 20 : 12;
         final int followerPointerSize = isBigTiff ? 8 : 4;
@@ -201,7 +195,9 @@ public class TiffReader
                 }
 
                 if (state.componentCount != 0) {
-                    if (!state.isIfdPointer && !handler.customProcessTag(state.tagValueOffset, processedIfdOffsets, tiffHeaderOffset, reader, state.tagId, state.byteCount))
+                    if (!state.isIfdPointer
+                        && tryClaimValue(handler, context, state.tagId, state.tagValueOffset, state.byteCount, inlineValueSize)
+                        && !handler.customProcessTag(context, state.tagValueOffset, tiffHeaderOffset, state.tagId, state.byteCount))
                         processTag(handler, state.tagId, state.tagValueOffset, state.componentCount, state.formatCode, reader);
                     state.componentCount = 0;
                     state.componentIndex = 0;
@@ -210,14 +206,12 @@ public class TiffReader
 
                 if (!state.initialized) {
                     state.initialized = true;
-                    // check for directories we've already visited to avoid stack overflows when recursive/cyclic directory structures exist
-                    if (processedIfdOffsets.contains(Integer.valueOf(state.ifdOffset))) {
+                    // check for directories we've already visited to avoid stack overflows when recursive/cyclic directory structures exist,
+                    // remembering this one so that we don't visit it again later
+                    if (!context.tryVisitIfd(state.ifdOffset)) {
                         state.finished = true;
                         continue;
                     }
-
-                    // remember that we've visited this directory so that we don't visit it again later
-                    processedIfdOffsets.add(state.ifdOffset);
 
                     if (state.ifdOffset >= reader.getLength() || state.ifdOffset < 0) {
                         handler.error("Ignored IFD marked to start outside data segment");
@@ -344,8 +338,11 @@ public class TiffReader
                         continue;
                     }
 
+                    if (!tryClaimValue(handler, context, tagId, (int) tagValueOffset, (int) byteCount, inlineValueSize))
+                        continue;
+
                     // If it wasn't an IFD pointer, allow custom tag processing to occur
-                    if (!handler.customProcessTag((int) tagValueOffset, processedIfdOffsets, tiffHeaderOffset, reader, tagId, (int) byteCount)) {
+                    if (!handler.customProcessTag(context, (int) tagValueOffset, tiffHeaderOffset, tagId, (int) byteCount)) {
                         // If no custom processing occurred, process the tag in the standard fashion
                         processTag(handler, tagId, (int) tagValueOffset, (int) componentCount, formatCode, reader);
                     }
@@ -383,6 +380,43 @@ public class TiffReader
             while (!stack.isEmpty())
                 endIfd(handler, reader, stack);
         }
+    }
+
+    /**
+     * Claims an out-of-line value's bytes for the walk and reports any overlap with data already read.
+     * An overlapping value is still read while overlapping values total no more than the data length, so no
+     * byte is read as a value more than twice in aggregate. Returns {@code false} if the value should be skipped.
+     */
+    private static boolean tryClaimValue(@NotNull TiffHandler handler,
+                                         @NotNull TiffReaderContext context,
+                                         int tagId,
+                                         int tagValueOffset,
+                                         int byteCount,
+                                         int inlineValueSize) throws IOException
+    {
+        if (byteCount <= inlineValueSize)
+            return true;
+        String directoryName = handler.getCurrentDirectoryName();
+        if (context.isRepeatedContainer(tagValueOffset, byteCount, tagId, directoryName)) {
+            handler.error(String.format(
+                "Ignored tag 0x%04X: its value (%d bytes at offset %d) repeats a structure already read",
+                tagId, byteCount, tagValueOffset));
+            return false;
+        }
+        String conflict = context.claimValue(tagValueOffset, byteCount, tagId, directoryName);
+        if (conflict == null)
+            return true;
+        if (context.tryReadOverlap(byteCount)) {
+            handler.error(String.format(
+                "Tag 0x%04X: its value (%d bytes at offset %d) overlaps data already read for %s",
+                tagId, byteCount, tagValueOffset, conflict));
+            return true;
+        }
+        handler.error(String.format(
+            "Ignored tag 0x%04X: its value (%d bytes at offset %d) overlaps data already read for %s, " +
+                "and overlapping values already total the data length",
+            tagId, byteCount, tagValueOffset, conflict));
+        return false;
     }
 
     private static void endIfd(@NotNull TiffHandler handler, @NotNull RandomAccessReader reader, @NotNull Deque<IfdState> stack)

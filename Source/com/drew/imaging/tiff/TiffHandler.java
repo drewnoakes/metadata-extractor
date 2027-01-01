@@ -19,14 +19,12 @@
  */
 package com.drew.imaging.tiff;
 
-import com.drew.lang.RandomAccessReader;
 import com.drew.lang.Rational;
 import com.drew.lang.annotations.NotNull;
 import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.StringValue;
 
 import java.io.IOException;
-import java.util.Set;
 
 /**
  * Interface of an class capable of handling events raised during the reading of a TIFF file
@@ -77,15 +75,39 @@ public interface TiffHandler
     @Nullable
     Long tryCustomProcessFormat(int tagId, int formatCode, long componentCount);
 
-    boolean customProcessTag(int tagOffset,
-                             @NotNull Set<Integer> processedIfdOffsets,
+    /**
+     * Allows the handler to process a tag's value itself, rather than having the {@link TiffReader} decode it.
+     * <p>
+     * Handlers should pass {@code context} to any nested {@link TiffReader#processIfd} calls, and read tag data
+     * through {@link TiffReaderContext#getReader()}.
+     *
+     * @param context the state of the current walk, including the reader from which the data should be read
+     * @param tagOffset the offset of the tag's value within the context's reader
+     * @param tiffHeaderOffset the offset within the context's reader at which the TIFF header starts
+     * @param tagId the tag's identifier
+     * @param byteCount the number of bytes in the tag's value
+     * @return {@code true} if the handler processed the tag, or {@code false} to have the reader decode it
+     */
+    boolean customProcessTag(@NotNull TiffReaderContext context,
+                             int tagOffset,
                              int tiffHeaderOffset,
-                             @NotNull RandomAccessReader reader,
                              int tagId,
                              int byteCount) throws IOException;
 
     void warn(@NotNull String message);
     void error(@NotNull String message);
+
+    /**
+     * Gets the name of the directory that tags are currently being read into, used to identify tags in diagnostics,
+     * since tag IDs are only unique within a directory.
+     *
+     * @return the directory's name, or {@code null} if the handler has none
+     */
+    @Nullable
+    default String getCurrentDirectoryName()
+    {
+        return null;
+    }
 
     void setByteArray(int tagId, @NotNull byte[] bytes);
     void setString(int tagId, @NotNull StringValue string);

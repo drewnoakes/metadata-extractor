@@ -1,5 +1,6 @@
 package com.drew.metadata.photoshop;
 
+import com.drew.imaging.tiff.TiffReaderContext;
 import com.drew.lang.ByteArrayReader;
 import com.drew.lang.RandomAccessReader;
 import com.drew.lang.SequentialByteArrayReader;
@@ -11,7 +12,6 @@ import com.drew.metadata.icc.IccReader;
 import com.drew.metadata.xmp.XmpReader;
 
 import java.io.IOException;
-import java.util.Set;
 
 /**
  * @author Payton Garland
@@ -36,13 +36,14 @@ public class PhotoshopTiffHandler extends ExifTiffHandler
         super(metadata, parentDirectory, 0);
     }
 
-    public boolean customProcessTag(final int tagOffset,
-                                    final @NotNull Set<Integer> processedIfdOffsets,
+    @Override
+    public boolean customProcessTag(final @NotNull TiffReaderContext context,
+                                    final int tagOffset,
                                     final int tiffHeaderOffset,
-                                    final @NotNull RandomAccessReader reader,
                                     final int tagId,
                                     final int byteCount) throws IOException
     {
+        final RandomAccessReader reader = context.getReader();
         switch (tagId) {
             case TAG_XMP:
                 new XmpReader().extract(reader.getBytes(tagOffset, byteCount), _metadata, _currentDirectory);
@@ -56,6 +57,6 @@ public class PhotoshopTiffHandler extends ExifTiffHandler
         }
 
 
-        return super.customProcessTag(tagOffset, processedIfdOffsets, tiffHeaderOffset, reader, tagId, byteCount);
+        return super.customProcessTag(context, tagOffset, tiffHeaderOffset, tagId, byteCount);
     }
 }

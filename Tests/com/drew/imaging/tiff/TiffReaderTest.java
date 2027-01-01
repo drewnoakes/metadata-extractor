@@ -20,18 +20,19 @@
 package com.drew.imaging.tiff;
 
 import com.drew.lang.ByteArrayReader;
-import com.drew.lang.RandomAccessReader;
 import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.exif.ExifDirectoryBase;
 import com.drew.metadata.exif.ExifIFD0Directory;
 import com.drew.metadata.exif.ExifSubIFDDirectory;
 import com.drew.metadata.exif.ExifTiffHandler;
+import com.drew.metadata.exif.makernotes.CanonMakernoteDirectory;
+import com.drew.metadata.iptc.IptcDirectory;
 import org.junit.Test;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Set;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -193,8 +194,8 @@ public class TiffReaderTest
         ExifTiffHandler handler = new ExifTiffHandler(metadata, null, 0)
         {
             @Override
-            public boolean customProcessTag(int tagOffset, Set<Integer> processedIfdOffsets,
-                int tiffHeaderOffset, RandomAccessReader reader, int tagId, int byteCount)
+            public boolean customProcessTag(TiffReaderContext context, int tagOffset,
+                int tiffHeaderOffset, int tagId, int byteCount)
             {
                 assertEquals(tagsSeen[0]++, tagId);
                 return true;
@@ -277,6 +278,119 @@ public class TiffReaderTest
             assertFalse(metadata.hasErrors());
             assertEquals(300, metadata.getFirstDirectoryOfType(ExifIFD0Directory.class).getInt(ExifDirectoryBase.TAG_X_RESOLUTION));
         }
+    }
+
+    @Test
+    public void testIptcValueSharedByManyEntriesIsBounded() throws Exception
+    {
+        // Issue #819: many entries pointing at one block must not parse it once per entry.
+        // Repeats are read, with an error each, until they total the data length, and are then skipped.
+        final int entries = 50;
+        byte[] iptc = new byte[200];
+        iptc[0] = 0x1C;
+        iptc[1] = 0x02;
+        iptc[2] = 0x78;
+        iptc[4] = (byte)(iptc.length - 5);
+        int blockOffset = 8 + 2 + entries * 12 + 4;
+        ByteBuffer data = createTiff(blockOffset + iptc.length);
+        data.putShort((short)entries);
+        for (int i = 0; i < entries; i++)
+            putTag(data, ExifDirectoryBase.TAG_IPTC_NAA, 7, iptc.length, blockOffset);
+        data.putInt(0);
+        data.put(iptc);
+
+        Metadata metadata = readTiff(data);
+
+        int repeatsRead = data.capacity() / iptc.length;
+        assertEquals(4, repeatsRead);
+        assertEquals(1 + repeatsRead, metadata.getDirectoriesOfType(IptcDirectory.class).size());
+        assertEquals(repeatsRead, countErrors(metadata, "Tag 0x83BB: its value (200 bytes at offset 614) overlaps data already read for tag 0x83BB in Exif IFD0"));
+        assertEquals(entries - 1 - repeatsRead, countErrors(metadata, "and overlapping values already total the data length"));
+    }
+
+    @Test
+    public void testMakernoteSharedByManyEntriesIsReadOnce() throws Exception
+    {
+        // Repeats of the makernote are skipped without using the overlap allowance, but a different tag covering
+        // the same bytes is still read, as it would not be parsed into the same structure.
+        final int entries = 20;
+        final int exifOffset = 8 + 2 + 2 * 12 + 4 + 6;
+        final int makernoteOffset = exifOffset + 2 + entries * 12 + 4;
+        final int makernoteLength = 2 + 12 + 4 + 8;
+        ByteBuffer data = createTiff(makernoteOffset + makernoteLength);
+        data.putShort((short)2);
+        putTag(data, ExifDirectoryBase.TAG_MAKE, 2, 6, 8 + 2 + 2 * 12 + 4);
+        putTag(data, ExifIFD0Directory.TAG_EXIF_SUB_IFD_OFFSET, 4, 1, exifOffset);
+        data.putInt(0);
+        data.put("Canon\0".getBytes(StandardCharsets.US_ASCII));
+        data.putShort((short)entries);
+        for (int i = 0; i < entries - 1; i++)
+            putTag(data, ExifSubIFDDirectory.TAG_MAKERNOTE, 7, makernoteLength, makernoteOffset);
+        putTag(data, ExifDirectoryBase.TAG_USER_COMMENT, 7, makernoteLength, makernoteOffset);
+        data.putInt(0);
+        // The makernote is an IFD whose one value lies inside the makernote itself.
+        data.putShort((short)1);
+        putTag(data, CanonMakernoteDirectory.TAG_CANON_IMAGE_TYPE, 2, 8, makernoteOffset + 18);
+        data.putInt(0);
+        data.put("ABCDEFG\0".getBytes(StandardCharsets.US_ASCII));
+
+        Metadata metadata = readTiff(data);
+
+        assertEquals(1, metadata.getDirectoriesOfType(CanonMakernoteDirectory.class).size());
+        assertEquals("ABCDEFG", metadata.getFirstDirectoryOfType(CanonMakernoteDirectory.class).getString(CanonMakernoteDirectory.TAG_CANON_IMAGE_TYPE));
+        assertEquals(entries - 2, countErrors(metadata, "Ignored tag 0x927C: its value (26 bytes at offset " + makernoteOffset + ") repeats a structure already read"));
+        assertTrue(metadata.getFirstDirectoryOfType(ExifSubIFDDirectory.class).containsTag(ExifDirectoryBase.TAG_USER_COMMENT));
+        assertHasError(metadata, "Tag 0x9286: its value (26 bytes at offset " + makernoteOffset + ") overlaps data already read for tag 0x927C in Exif SubIFD");
+        assertEquals(1, countErrors(metadata, "overlaps data already read"));
+    }
+
+    @Test
+    public void testCrossingValuesAreReportedAndRead() throws Exception
+    {
+        // Two 8-byte rationals placed four bytes apart, as some cameras write them.
+        ByteBuffer data = createTiff(8 + 2 + 2 * 12 + 4 + 12);
+        data.putShort((short)2);
+        putTag(data, ExifDirectoryBase.TAG_X_RESOLUTION, 5, 1, 38);
+        putTag(data, ExifDirectoryBase.TAG_Y_RESOLUTION, 5, 1, 42);
+        data.putInt(0);
+        data.putInt(72).putInt(1).putInt(1);
+
+        Metadata metadata = readTiff(data);
+
+        ExifIFD0Directory ifd0 = metadata.getFirstDirectoryOfType(ExifIFD0Directory.class);
+        assertEquals(72, ifd0.getInt(ExifDirectoryBase.TAG_X_RESOLUTION));
+        assertEquals(1, ifd0.getInt(ExifDirectoryBase.TAG_Y_RESOLUTION));
+        assertHasError(metadata, "Tag 0x011B: its value (8 bytes at offset 42) overlaps data already read for tag 0x011A in Exif IFD0");
+        assertEquals(0, countErrors(metadata, "Ignored"));
+    }
+
+    private static ByteBuffer createTiff(int size)
+    {
+        ByteBuffer data = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
+        data.put((byte)'I').put((byte)'I').putShort((short)42).putInt(8);
+        return data;
+    }
+
+    private static void putTag(ByteBuffer data, int tagId, int format, int count, int value)
+    {
+        data.putShort((short)tagId).putShort((short)format).putInt(count).putInt(value);
+    }
+
+    private static Metadata readTiff(ByteBuffer data) throws Exception
+    {
+        Metadata metadata = new Metadata();
+        new TiffReader().processTiff(new ByteArrayReader(data.array()), new ExifTiffHandler(metadata, null, 0), 0);
+        return metadata;
+    }
+
+    private static int countErrors(Metadata metadata, String message)
+    {
+        int count = 0;
+        for (Directory directory : metadata.getDirectories())
+            for (String error : directory.getErrors())
+                if (error.contains(message))
+                    count++;
+        return count;
     }
 
     private static ByteBuffer createBigTiff(int size)

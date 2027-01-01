@@ -99,6 +99,13 @@ public abstract class DirectoryTiffHandler implements TiffHandler
         getCurrentOrErrorDirectory().addError(message);
     }
 
+    @Nullable
+    @Override
+    public String getCurrentDirectoryName()
+    {
+        return _currentDirectory == null ? null : _currentDirectory.getName();
+    }
+
     @NotNull
     private Directory getCurrentOrErrorDirectory()
     {

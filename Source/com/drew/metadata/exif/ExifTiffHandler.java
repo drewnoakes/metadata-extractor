@@ -30,6 +30,7 @@ import com.drew.imaging.jpeg.JpegProcessingException;
 import com.drew.imaging.tiff.TiffDataFormat;
 import com.drew.imaging.tiff.TiffProcessingException;
 import com.drew.imaging.tiff.TiffReader;
+import com.drew.imaging.tiff.TiffReaderContext;
 import com.drew.imaging.tiff.TiffStandard;
 import com.drew.lang.BufferBoundsException;
 import com.drew.lang.ByteArrayReader;
@@ -358,14 +359,15 @@ public class ExifTiffHandler extends DirectoryTiffHandler
         return null;
     }
 
-    public boolean customProcessTag(final int tagOffset,
-                                    final @NotNull Set<Integer> processedIfdOffsets,
+    @Override
+    public boolean customProcessTag(final @NotNull TiffReaderContext context,
+                                    final int tagOffset,
                                     final int tiffHeaderOffset,
-                                    final @NotNull RandomAccessReader reader,
                                     final int tagId,
                                     final int byteCount) throws IOException
     {
         assert(_currentDirectory != null);
+        final RandomAccessReader reader = context.getReader();
 
         if (tagId == ExifDirectoryBase.TAG_GEOTIFF_GEO_KEYS)
             _geoTiffShortDirectories.remove(_currentDirectory);
@@ -384,7 +386,14 @@ public class ExifTiffHandler extends DirectoryTiffHandler
 
         // Custom processing for the Makernote tag
         if (tagId == ExifSubIFDDirectory.TAG_MAKERNOTE && _currentDirectory instanceof ExifSubIFDDirectory) {
-            return processMakernote(tagOffset, processedIfdOffsets, tiffHeaderOffset, reader);
+            // The makernote's own values are read within its range, so it is a container rather than a single value.
+            if (!tryEnterContainer(context, tagId, tagOffset, byteCount))
+                return true;
+            try {
+                return processMakernote(context, tagOffset, tiffHeaderOffset, reader);
+            } finally {
+                context.exitContainer();
+            }
         }
 
         // Custom processing for embedded IPTC data
@@ -442,36 +451,28 @@ public class ExifTiffHandler extends DirectoryTiffHandler
         if (_currentDirectory instanceof OlympusMakernoteDirectory) {
             switch (tagId) {
                 case OlympusMakernoteDirectory.TAG_EQUIPMENT:
-                    pushDirectory(OlympusEquipmentMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, processedIfdOffsets, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusEquipmentMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_CAMERA_SETTINGS:
-                    pushDirectory(OlympusCameraSettingsMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, processedIfdOffsets, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusCameraSettingsMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_RAW_DEVELOPMENT:
-                    pushDirectory(OlympusRawDevelopmentMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, processedIfdOffsets, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusRawDevelopmentMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_RAW_DEVELOPMENT_2:
-                    pushDirectory(OlympusRawDevelopment2MakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, processedIfdOffsets, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusRawDevelopment2MakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_IMAGE_PROCESSING:
-                    pushDirectory(OlympusImageProcessingMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, processedIfdOffsets, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusImageProcessingMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_FOCUS_INFO:
-                    pushDirectory(OlympusFocusInfoMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, processedIfdOffsets, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusFocusInfoMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_RAW_INFO:
-                    pushDirectory(OlympusRawInfoMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, processedIfdOffsets, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusRawInfoMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
                 case OlympusMakernoteDirectory.TAG_MAIN_INFO:
-                    pushDirectory(OlympusMakernoteDirectory.class);
-                    TiffReader.processIfd(this, reader, processedIfdOffsets, tagOffset, tiffHeaderOffset);
+                    processEmbeddedIfd(context, OlympusMakernoteDirectory.class, tagId, tagOffset, byteCount, tiffHeaderOffset);
                     return true;
             }
         }
@@ -552,6 +553,40 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             }
         }
 
+        return false;
+    }
+
+    /** Processes an IFD stored within a tag's value, treating the value as a container for the IFD's own values. */
+    private void processEmbeddedIfd(final @NotNull TiffReaderContext context,
+                                    final @NotNull Class<? extends Directory> directoryClass,
+                                    final int tagId,
+                                    final int tagOffset,
+                                    final int byteCount,
+                                    final int tiffHeaderOffset) throws IOException
+    {
+        if (!tryEnterContainer(context, tagId, tagOffset, byteCount))
+            return;
+        try {
+            pushDirectory(directoryClass);
+            TiffReader.processIfd(this, context, tagOffset, tiffHeaderOffset);
+        } finally {
+            context.exitContainer();
+        }
+    }
+
+    /**
+     * Opens a tag's value as a container whose contents the walk is about to read, unless it repeats a container
+     * already read, in which case reports an error and returns {@code false}.
+     */
+    private boolean tryEnterContainer(final @NotNull TiffReaderContext context,
+                                      final int tagId,
+                                      final int tagOffset,
+                                      final int byteCount)
+    {
+        if (context.enterContainer(tagOffset, byteCount, tagId, getCurrentDirectoryName()))
+            return true;
+        error(String.format("Ignored tag 0x%04X: its value (%d bytes at offset %d) repeats a structure already read",
+            tagId, byteCount, tagOffset));
         return false;
     }
 
@@ -705,8 +740,8 @@ public class ExifTiffHandler extends DirectoryTiffHandler
         return standardBase;
     }
 
-    private boolean processMakernote(final int makernoteOffset,
-                                     final @NotNull Set<Integer> processedIfdOffsets,
+    private boolean processMakernote(final @NotNull TiffReaderContext context,
+                                     final int makernoteOffset,
                                      final int tiffHeaderOffset,
                                      final @NotNull RandomAccessReader reader) throws IOException
     {
@@ -735,24 +770,24 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             // Olympus Makernote
             // Epson and Agfa use Olympus makernote standard: http://www.ozhiker.com/electronics/pjmt/jpeg_info/
             pushDirectory(OlympusMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 8, determineBestBase(makernoteOffset + 8, tiffHeaderOffset, makernoteOffset, reader));
+            TiffReader.processIfd(this, context, makernoteOffset + 8, determineBestBase(makernoteOffset + 8, tiffHeaderOffset, makernoteOffset, reader));
         } else if ("OLYMPUS\0II".equals(firstTenChars)) {
             // Olympus Makernote (alternate)
             // Note that data is relative to the beginning of the makernote
             // http://exiv2.org/makernote.html
             pushDirectory(OlympusMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 12, makernoteOffset);
+            TiffReader.processIfd(this, context, makernoteOffset + 12, makernoteOffset);
         } else if ("OM SYSTEM\0\0\0II".equals(firstFourteenChars)) {
             // Olympus Makernote (OM SYSTEM)
             // Note that data is relative to the beginning of the makernote
             // http://exiv2.org/makernote.html
             pushDirectory(OlympusMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 14, makernoteOffset);
+            TiffReader.processIfd(this, context, makernoteOffset + 14, makernoteOffset);
         } else if (cameraMake != null && cameraMake.toUpperCase().startsWith("MINOLTA")) {
             // Cases seen with the model starting with MINOLTA in capitals seem to have a valid Olympus makernote
             // area that commences immediately.
             pushDirectory(OlympusMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
+            TiffReader.processIfd(this, context, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
         } else if (cameraMake != null && cameraMake.trim().toUpperCase().startsWith("NIKON")) {
             if ("Nikon".equals(firstFiveChars)) {
                 /* There are two scenarios here:
@@ -766,11 +801,11 @@ public class ExifTiffHandler extends DirectoryTiffHandler
                 switch (reader.getUInt8(makernoteOffset + 6)) {
                     case 1:
                         pushDirectory(NikonType1MakernoteDirectory.class);
-                        TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 8, determineBestBase(makernoteOffset + 8, tiffHeaderOffset, makernoteOffset, reader));
+                        TiffReader.processIfd(this, context, makernoteOffset + 8, determineBestBase(makernoteOffset + 8, tiffHeaderOffset, makernoteOffset, reader));
                         break;
                     case 2:
                         pushDirectory(NikonType2MakernoteDirectory.class);
-                        TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 18, makernoteOffset + 10);
+                        TiffReader.processIfd(this, context, makernoteOffset + 18, makernoteOffset + 10);
                         break;
                     default:
                         _currentDirectory.addError("Unsupported Nikon makernote data ignored.");
@@ -779,26 +814,26 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             } else {
                 // The IFD begins with the first Makernote byte (no ASCII name).  This occurs with CoolPix 775, E990 and D1 models.
                 pushDirectory(NikonType2MakernoteDirectory.class);
-                TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
+                TiffReader.processIfd(this, context, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
             }
         } else if ("SONY CAM".equals(firstEightChars) || "SONY DSC".equals(firstEightChars)) {
             pushDirectory(SonyType1MakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 12, determineBestBase(makernoteOffset + 12, tiffHeaderOffset, makernoteOffset, reader));
+            TiffReader.processIfd(this, context, makernoteOffset + 12, determineBestBase(makernoteOffset + 12, tiffHeaderOffset, makernoteOffset, reader));
         // Do this check LAST after most other Sony checks
         } else if (cameraMake != null && cameraMake.startsWith("SONY") &&
                 !Arrays.equals(reader.getBytes(makernoteOffset, 2), new byte[]{ 0x01, 0x00 }) ) {
             // The IFD begins with the first Makernote byte (no ASCII name). Used in SR2 and ARW images
             pushDirectory(SonyType1MakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
+            TiffReader.processIfd(this, context, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
         } else if ("SEMC MS\u0000\u0000\u0000\u0000\u0000".equals(firstTwelveChars)) {
             // force MM for this directory
             reader.setMotorolaByteOrder(true);
             // skip 12 byte header + 2 for "MM" + 6
             pushDirectory(SonyType6MakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 20, determineBestBase(makernoteOffset + 20, tiffHeaderOffset, makernoteOffset, reader));
+            TiffReader.processIfd(this, context, makernoteOffset + 20, determineBestBase(makernoteOffset + 20, tiffHeaderOffset, makernoteOffset, reader));
         } else if ("SIGMA\u0000\u0000\u0000".equals(firstEightChars) || "FOVEON\u0000\u0000".equals(firstEightChars)) {
             pushDirectory(SigmaMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 10, determineBestBase(makernoteOffset + 10, tiffHeaderOffset, makernoteOffset, reader));
+            TiffReader.processIfd(this, context, makernoteOffset + 10, determineBestBase(makernoteOffset + 10, tiffHeaderOffset, makernoteOffset, reader));
         } else if ("KDK".equals(firstThreeChars)) {
             reader.setMotorolaByteOrder("KDK INFO".equals(firstEightChars));
             KodakMakernoteDirectory directory = new KodakMakernoteDirectory();
@@ -807,14 +842,14 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             processKodakMakernote(directory, makernoteOffset, reader);
         } else if ("Canon".equalsIgnoreCase(cameraMake)) {
             pushDirectory(CanonMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
+            TiffReader.processIfd(this, context, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
         } else if (cameraMake != null && cameraMake.toUpperCase().startsWith("CASIO")) {
             if ("QVC\u0000\u0000\u0000".equals(firstSixChars)) {
                 pushDirectory(CasioType2MakernoteDirectory.class);
-                TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 6, determineBestBase(makernoteOffset + 6, tiffHeaderOffset, makernoteOffset, reader));
+                TiffReader.processIfd(this, context, makernoteOffset + 6, determineBestBase(makernoteOffset + 6, tiffHeaderOffset, makernoteOffset, reader));
             } else {
                 pushDirectory(CasioType1MakernoteDirectory.class);
-                TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
+                TiffReader.processIfd(this, context, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
             }
         } else if ("FUJIFILM".equals(firstEightChars) || "Fujifilm".equalsIgnoreCase(cameraMake)) {
             // Note that this also applies to certain Leica cameras, such as the Digilux-4.3
@@ -824,11 +859,11 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             // header (like everywhere else)
             int ifdStart = makernoteOffset + reader.getInt32(makernoteOffset + 8);
             pushDirectory(FujifilmMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, ifdStart, makernoteOffset);
+            TiffReader.processIfd(this, context, ifdStart, makernoteOffset);
         } else if ("KYOCERA".equals(firstSevenChars)) {
             // http://www.ozhiker.com/electronics/pjmt/jpeg_info/kyocera_mn.html
             pushDirectory(KyoceraMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 22, determineBestBase(makernoteOffset + 22, tiffHeaderOffset, makernoteOffset, reader));
+            TiffReader.processIfd(this, context, makernoteOffset + 22, determineBestBase(makernoteOffset + 22, tiffHeaderOffset, makernoteOffset, reader));
         } else if ("LEICA".equals(firstFiveChars)) {
             reader.setMotorolaByteOrder(false);
 
@@ -846,14 +881,14 @@ public class ExifTiffHandler extends DirectoryTiffHandler
                 "LEICA\0\u0007\0".equals(firstEightChars))
             {
                 pushDirectory(LeicaType5MakernoteDirectory.class);
-                TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 8, makernoteOffset);
+                TiffReader.processIfd(this, context, makernoteOffset + 8, makernoteOffset);
             } else if ("Leica Camera AG".equals(cameraMake)) {
                 pushDirectory(LeicaMakernoteDirectory.class);
-                TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 8, determineBestBase(makernoteOffset + 8, tiffHeaderOffset, makernoteOffset, reader));
+                TiffReader.processIfd(this, context, makernoteOffset + 8, determineBestBase(makernoteOffset + 8, tiffHeaderOffset, makernoteOffset, reader));
             } else if ("LEICA".equals(cameraMake)) {
                 // Some Leica cameras use Panasonic makernote tags
                 pushDirectory(PanasonicMakernoteDirectory.class);
-                TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 8, determineBestBase(makernoteOffset + 8, tiffHeaderOffset, makernoteOffset, reader));
+                TiffReader.processIfd(this, context, makernoteOffset + 8, determineBestBase(makernoteOffset + 8, tiffHeaderOffset, makernoteOffset, reader));
             } else {
                 return false;
             }
@@ -862,7 +897,7 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             // Offsets are relative to the start of the TIFF header at the beginning of the EXIF segment
             // more information here: http://www.ozhiker.com/electronics/pjmt/jpeg_info/panasonic_mn.html
             pushDirectory(PanasonicMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 12, determineBestBase(makernoteOffset + 12, tiffHeaderOffset, makernoteOffset, reader));
+            TiffReader.processIfd(this, context, makernoteOffset + 12, determineBestBase(makernoteOffset + 12, tiffHeaderOffset, makernoteOffset, reader));
         } else if ("AOC\u0000".equals(firstFourChars)) {
             // NON-Standard TIFF IFD Data using Casio Type 2 Tags
             // IFD has no Next-IFD pointer at end of IFD, and
@@ -870,7 +905,7 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             // Observed for:
             // - Pentax ist D
             pushDirectory(CasioType2MakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 6, makernoteOffset);
+            TiffReader.processIfd(this, context, makernoteOffset + 6, makernoteOffset);
         } else if (cameraMake != null && (cameraMake.toUpperCase().startsWith("PENTAX") || cameraMake.toUpperCase().startsWith("ASAHI"))) {
             // NON-Standard TIFF IFD Data using Pentax Tags
             // IFD has no Next-IFD pointer at end of IFD, and
@@ -879,7 +914,7 @@ public class ExifTiffHandler extends DirectoryTiffHandler
             // - PENTAX Optio 330
             // - PENTAX Optio 430
             pushDirectory(PentaxMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset, makernoteOffset);
+            TiffReader.processIfd(this, context, makernoteOffset, makernoteOffset);
 //        } else if ("KC".equals(firstTwoChars) || "MINOL".equals(firstFiveChars) || "MLY".equals(firstThreeChars) || "+M+M+M+M".equals(firstEightChars)) {
 //            // This Konica data is not understood.  Header identified in accordance with information at this site:
 //            // http://www.ozhiker.com/electronics/pjmt/jpeg_info/minolta_mn.html
@@ -887,7 +922,7 @@ public class ExifTiffHandler extends DirectoryTiffHandler
 //            exifDirectory.addError("Unsupported Konica/Minolta data ignored.");
         } else if ("SANYO\0\1\0".equals(firstEightChars)) {
             pushDirectory(SanyoMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 8, makernoteOffset);
+            TiffReader.processIfd(this, context, makernoteOffset + 8, makernoteOffset);
         } else if (cameraMake != null && cameraMake.toLowerCase().startsWith("ricoh")) {
             if (firstTwoChars.equals("Rv") || firstThreeChars.equals("Rev")) {
                 // This is a textual format, where the makernote bytes look like:
@@ -900,14 +935,14 @@ public class ExifTiffHandler extends DirectoryTiffHandler
                 // Always in Motorola byte order
                 reader.setMotorolaByteOrder(true);
                 pushDirectory(RicohMakernoteDirectory.class);
-                TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 8, makernoteOffset);
+                TiffReader.processIfd(this, context, makernoteOffset + 8, makernoteOffset);
             }
         } else if (firstTenChars.equals("Apple iOS\0")) {
             // Always in Motorola byte order
             boolean orderBefore = reader.isMotorolaByteOrder();
             reader.setMotorolaByteOrder(true);
             pushDirectory(AppleMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset + 14, makernoteOffset);
+            TiffReader.processIfd(this, context, makernoteOffset + 14, makernoteOffset);
             reader.setMotorolaByteOrder(orderBefore);
         } else if (reader.getUInt16(makernoteOffset) == ReconyxHyperFireMakernoteDirectory.MAKERNOTE_VERSION) {
             ReconyxHyperFireMakernoteDirectory directory = new ReconyxHyperFireMakernoteDirectory();
@@ -927,11 +962,11 @@ public class ExifTiffHandler extends DirectoryTiffHandler
         } else if ("SAMSUNG".equalsIgnoreCase(cameraMake)) {
             // Only handles Type2 notes correctly. Others aren't implemented, and it's complex to determine which ones to use
             pushDirectory(SamsungType2MakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
+            TiffReader.processIfd(this, context, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
         } else if ("DJI".equalsIgnoreCase(cameraMake)) {
             // Only handles Type2 notes correctly. Others aren't implemented, and it's complex to determine which ones to use
             pushDirectory(DjiMakernoteDirectory.class);
-            TiffReader.processIfd(this, reader, processedIfdOffsets, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
+            TiffReader.processIfd(this, context, makernoteOffset, determineBestBase(makernoteOffset, tiffHeaderOffset, makernoteOffset, reader));
         } else {
             // The makernote is not comprehended by this library.
             // If you are reading this and believe a particular camera's image should be processed, get in touch.
