@@ -311,6 +311,8 @@ public class TiffReaderTest
     @Test
     public void testMakernoteSharedByManyEntriesIsReadOnce() throws Exception
     {
+        // Repeats of the makernote are skipped without using the overlap allowance, but a different tag covering
+        // the same bytes is still read, as it would not be parsed into the same structure.
         final int entries = 20;
         final int exifOffset = 8 + 2 + 2 * 12 + 4 + 6;
         final int makernoteOffset = exifOffset + 2 + entries * 12 + 4;
@@ -322,8 +324,9 @@ public class TiffReaderTest
         data.putInt(0);
         data.put("Canon\0".getBytes(StandardCharsets.US_ASCII));
         data.putShort((short)entries);
-        for (int i = 0; i < entries; i++)
+        for (int i = 0; i < entries - 1; i++)
             putTag(data, ExifSubIFDDirectory.TAG_MAKERNOTE, 7, makernoteLength, makernoteOffset);
+        putTag(data, ExifDirectoryBase.TAG_USER_COMMENT, 7, makernoteLength, makernoteOffset);
         data.putInt(0);
         // The makernote is an IFD whose one value lies inside the makernote itself.
         data.putShort((short)1);
@@ -335,8 +338,10 @@ public class TiffReaderTest
 
         assertEquals(1, metadata.getDirectoriesOfType(CanonMakernoteDirectory.class).size());
         assertEquals("ABCDEFG", metadata.getFirstDirectoryOfType(CanonMakernoteDirectory.class).getString(CanonMakernoteDirectory.TAG_CANON_IMAGE_TYPE));
-        assertEquals(entries - 1, countErrors(metadata, "overlaps data already read for tag 0x927C in Exif SubIFD"));
-        assertTrue(countErrors(metadata, "repeats a structure already read") > 0);
+        assertEquals(entries - 2, countErrors(metadata, "Ignored tag 0x927C: its value (26 bytes at offset " + makernoteOffset + ") repeats a structure already read"));
+        assertTrue(metadata.getFirstDirectoryOfType(ExifSubIFDDirectory.class).containsTag(ExifDirectoryBase.TAG_USER_COMMENT));
+        assertHasError(metadata, "Tag 0x9286: its value (26 bytes at offset " + makernoteOffset + ") overlaps data already read for tag 0x927C in Exif SubIFD");
+        assertEquals(1, countErrors(metadata, "overlaps data already read"));
     }
 
     @Test

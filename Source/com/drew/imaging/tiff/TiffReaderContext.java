@@ -131,6 +131,26 @@ public final class TiffReaderContext
     }
 
     /**
+     * Determines whether a value exactly repeats a closed container: the same bytes, opened by the same tag in a
+     * directory of the same name. Such a value would be parsed into the same structure again, so need not be read.
+     *
+     * @param offset the offset of the value within the reader
+     * @param length the number of bytes in the value
+     * @param tagId the tag whose value this is
+     * @param directoryName the name of the directory the tag belongs to, or {@code null} if unknown
+     * @return {@code true} if the value repeats a container already read
+     */
+    public boolean isRepeatedContainer(int offset, int length, int tagId, @Nullable String directoryName)
+    {
+        long start = _reader.toUnshiftedOffset(offset);
+        Range closed = _closedContainers.get(start);
+        return closed != null
+            && closed.end == start + Math.max(0, length)
+            && closed.tagId == tagId
+            && (closed.directoryName == null ? directoryName == null : closed.directoryName.equals(directoryName));
+    }
+
+    /**
      * Allows a value that overlaps data already read to be read anyway, if the total length of such values stays
      * within the data length. Writers commonly declare values longer than they are, so overlaps are usually
      * harmless, but unlimited re-reading would let a small file consume memory far beyond its size.
@@ -161,16 +181,15 @@ public final class TiffReaderContext
      * @param length the number of bytes in the container
      * @param tagId the tag whose value is the container
      * @param directoryName the name of the directory the tag belongs to, or {@code null} if unknown
-     * @return {@code true} if the container is open and its contents should be read, or {@code false} if it exactly
-     *         repeats a container already read, in which case it is not opened
+     * @return {@code true} if the container is open and its contents should be read, or {@code false} if it
+     *         {@linkplain #isRepeatedContainer repeats a container already read}, in which case it is not opened
      */
     public boolean enterContainer(int offset, int length, int tagId, @Nullable String directoryName)
     {
+        if (isRepeatedContainer(offset, length, tagId, directoryName))
+            return false;
         long start = _reader.toUnshiftedOffset(offset);
         long end = start + Math.max(0, length);
-        Range closed = _closedContainers.get(start);
-        if (closed != null && closed.end == end)
-            return false;
         Range value = _values.get(start);
         if (value != null && value.end == end)
             _values.remove(start);

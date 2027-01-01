@@ -396,7 +396,14 @@ public class TiffReader
     {
         if (byteCount <= inlineValueSize)
             return true;
-        String conflict = context.claimValue(tagValueOffset, byteCount, tagId, handler.getCurrentDirectoryName());
+        String directoryName = handler.getCurrentDirectoryName();
+        if (context.isRepeatedContainer(tagValueOffset, byteCount, tagId, directoryName)) {
+            handler.error(String.format(
+                "Ignored tag 0x%04X: its value (%d bytes at offset %d) repeats a structure already read",
+                tagId, byteCount, tagValueOffset));
+            return false;
+        }
+        String conflict = context.claimValue(tagValueOffset, byteCount, tagId, directoryName);
         if (conflict == null)
             return true;
         if (context.tryReadOverlap(byteCount)) {
