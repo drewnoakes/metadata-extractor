@@ -28,6 +28,7 @@ import com.drew.metadata.mov.media.QuickTimeSoundDirectory;
 import com.drew.metadata.mov.media.QuickTimeTextDirectory;
 import com.drew.metadata.mov.media.QuickTimeVideoDirectory;
 import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
+import com.drew.metadata.xmp.XmpDirectory;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
@@ -82,6 +83,25 @@ public class QuickTimeDirectoriesTest
         Integer tag = QuickTimeMetadataDirectory.getTagType("aART");
         assertNotNull(tag);
         assertEquals("The Artist", directory.getString(tag));
+        assertNoErrors(metadata);
+    }
+
+    @Test
+    public void testTopLevelUserDataIncludesMetadataAndXmp() throws Exception
+    {
+        byte[] meta = box("meta", int32(0), handler("mdir"),
+            box("ilst", box("aART", box("data", int32(1), int32(0), ascii("The Artist")))));
+        byte[] xmp = ascii("<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
+            + "<rdf:Description rdf:about='' xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:CreatorTool='Test Tool'/>"
+            + "</rdf:RDF></x:xmpmeta>");
+        Metadata metadata = QuickTimeMetadataReader.readMetadata(new ByteArrayInputStream(concat(ftyp(), box("udta", meta, box("XMP_", xmp)))));
+
+        QuickTimeMetadataDirectory directory = metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class);
+        assertNotNull(directory);
+        assertEquals("The Artist", directory.getString(QuickTimeMetadataDirectory.getTagType("aART")));
+        XmpDirectory xmpDirectory = metadata.getFirstDirectoryOfType(XmpDirectory.class);
+        assertNotNull(xmpDirectory);
+        assertEquals("Test Tool", xmpDirectory.getXmpProperties().get("xmp:CreatorTool"));
         assertNoErrors(metadata);
     }
 

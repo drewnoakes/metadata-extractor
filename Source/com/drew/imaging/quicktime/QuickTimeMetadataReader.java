@@ -21,10 +21,13 @@ package com.drew.imaging.quicktime;
 
 import com.drew.imaging.ImageProcessingException;
 import com.drew.imaging.isobmff.IsoBoxContext;
+import com.drew.imaging.isobmff.IsoBoxIterator;
 import com.drew.imaging.isobmff.IsoBoxReader;
 import com.drew.imaging.isobmff.IsoBoxReaders;
 import com.drew.imaging.isobmff.IsoInput;
 import com.drew.imaging.mp4.Mp4MetadataReader;
+import com.drew.lang.SequentialReader;
+import com.drew.lang.StreamReader;
 import com.drew.lang.annotations.NotNull;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.file.FileSystemMetadataReader;
@@ -104,9 +107,16 @@ public class QuickTimeMetadataReader
     @NotNull
     public static Metadata readMetadata(@NotNull InputStream inputStream)
     {
+        return readMetadata(new StreamReader(inputStream));
+    }
+
+    /** Reads a caller-supplied reader positioned at the start of the file, with the same buffering as a stream. */
+    @NotNull
+    public static Metadata readMetadata(@NotNull SequentialReader reader)
+    {
         Metadata metadata = new Metadata();
         Reading reading = new Reading(metadata);
-        DEFAULT_READERS.read(inputStream, reading.root);
+        DEFAULT_READERS.read(new IsoBoxIterator(reader, -1), reading.root);
         reading.finish(metadata);
         return metadata;
     }

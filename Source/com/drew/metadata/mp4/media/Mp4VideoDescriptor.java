@@ -44,6 +44,9 @@ public class Mp4VideoDescriptor extends TagDescriptor<Mp4VideoDirectory>
                 return getColorTableDescription();
             case TAG_GRAPHICS_MODE:
                 return getGraphicsModeDescription();
+            case TAG_COMPRESSION_TYPE_RAW:
+            case TAG_PROTECTION_SCHEME:
+                return Mp4MediaDirectory.describeCode(_directory.getString(tagType));
             default:
                 return super.getDescription(tagType);
         }

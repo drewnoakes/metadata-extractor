@@ -105,10 +105,11 @@ public final class IsoSamples
         Track() {}
 
         /**
-         * The first sample entry of {@code stsd} after its size and type: six reserved bytes and
-         * the data reference index, then the fields and boxes of its format, such as the
-         * {@code avcC} of an {@code avc1} entry or the {@code keys} of a {@code mebx} entry. At
-         * most 64 KiB of it are kept. {@code null} when {@code stsd} has no entry.
+         * The first sample entry of {@code stsd} after its size, type and any extended size:
+         * six reserved bytes and the data reference index, then the fields and boxes of its
+         * format, such as the {@code avcC} of an {@code avc1} entry or the {@code keys} of a
+         * {@code mebx} entry. At most 64 KiB are kept, without reading past {@code stsd}.
+         * {@code null} if no entry was read. Do not modify the returned array.
          */
         @Nullable
         public byte[] getSampleEntry()
@@ -154,7 +155,7 @@ public final class IsoSamples
         /**
          * The language from {@code mdia/mdhd} as stored: three 5-bit letters of ISO 639-2/T
          * (0x55C4 is {@code und}), or a QuickTime Macintosh language code below 0x400; -1 if
-         * not read.
+         * not read. {@link IsoLanguageCode#decode} gives the ISO 639-2/T code for either.
          */
         public int getLanguageCode()
         {
@@ -313,6 +314,8 @@ public final class IsoSamples
     /** The sample tables, read only for tracks the sample reader wants. */
     private static final Set<String> TABLES = new HashSet<String>(Arrays.asList("stts", "ctts", "stsc", "stsz", "stz2", "stco", "co64"));
     private static final String STBL = TRAK + "mdia/minf/stbl/";
+    /** The most of a sample entry that is kept for {@link Track#getSampleEntry}. */
+    private static final int MAX_SAMPLE_ENTRY = 64 * 1024;
 
     /** The readers for the tracks and fragments of the file; at most {@code maxSamples} samples are read per track. */
     @NotNull
@@ -455,9 +458,6 @@ public final class IsoSamples
 
     /** Those of {@code readers} that accept {@code track}. */
     @NotNull
-    /** The most of a sample entry that is kept for {@link Track#getSampleEntry}. */
-    private static final int MAX_SAMPLE_ENTRY = 64 * 1024;
-
     private static List<SampleReader> accepting(@NotNull List<SampleReader> readers, @NotNull Track track)
     {
         List<SampleReader> accepting = new ArrayList<SampleReader>(1);
@@ -505,12 +505,8 @@ public final class IsoSamples
             payload.skip(4);
             track.handlerType = payload.getString(4);
         } else if (type.equals("stsd")) {
-            if (payload.getUInt32() > 0) {
-                long entrySize = payload.getUInt32();
-                track.format = payload.getString(4);
-                if (entrySize >= 8)
-                    track.sampleEntry = payload.getBytes((int) Math.min(Math.min(entrySize - 8, remaining(box)), MAX_SAMPLE_ENTRY));
-            }
+            if (payload.getUInt32() > 0)
+                track.sampleEntry = readSampleEntry(box, payload, track);
             track.readers = accepting(readers, track);
             if (track.readers.isEmpty())
                 track.sampleEntry = null;
@@ -528,6 +524,30 @@ public final class IsoSamples
         } else if (!unwanted(track)) {
             readTable(box, payload, version, type, track, maxSamples);
         }
+    }
+
+    @Nullable
+    private static byte[] readSampleEntry(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, @NotNull Track track)
+        throws IOException
+    {
+        long size = payload.getUInt32();
+        track.format = payload.getString(4);
+        int headerSize = 8;
+        if (size == 1) {
+            size = payload.getInt64();
+            headerSize = 16;
+            if (size < headerSize)
+                throw new IOException("Invalid large sample entry size for type: " + track.format);
+        }
+
+        long available = remaining(box);
+        if (size == 0 && available == Long.MAX_VALUE) {
+            byte[] bytes = new byte[MAX_SAMPLE_ENTRY];
+            int read = payload.getBytesUpTo(bytes, 0, bytes.length);
+            return read == bytes.length ? bytes : Arrays.copyOf(bytes, read);
+        }
+        long length = size == 0 ? available : size - headerSize;
+        return length < 0 ? null : payload.getBytes((int) Math.min(Math.min(length, available), MAX_SAMPLE_ENTRY));
     }
 
     private static void readTable(@NotNull IsoBoxContext box, @NotNull SequentialReader payload, int version, @NotNull String type,

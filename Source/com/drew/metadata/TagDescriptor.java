@@ -28,6 +28,7 @@ import java.io.UnsupportedEncodingException;
 import java.lang.reflect.Array;
 import java.math.RoundingMode;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.text.DecimalFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -391,9 +392,17 @@ public class TagDescriptor<T extends Directory>
         if (commentBytes.length == 0)
             return "";
 
+        // The character code occupies eight bytes. A zero or space after
+        // it may be half of the first UTF-16 code unit, not more padding.
+        if (commentBytes.length >= 8) {
+            String id = new String(commentBytes, 0, 8, StandardCharsets.US_ASCII);
+            if (id.equals("UNICODE\0") || id.equals("UNICODE "))
+                return new String(commentBytes, 8, commentBytes.length - 8, getUnicodeCharset(commentBytes)).trim();
+        }
+
         final Map<String, String> encodingMap = new HashMap<String, String>();
         encodingMap.put("ASCII", System.getProperty("file.encoding")); // Someone suggested "ISO-8859-1".
-        encodingMap.put("UNICODE", "UTF-16LE");
+        encodingMap.put("UNICODE", "UTF-16LE"); // Legacy comments without padding after the encoding name.
         encodingMap.put("JIS", "Shift-JIS"); // We assume this charset for now.  Another suggestion is "JIS".
 
         try {
@@ -420,5 +429,23 @@ public class TagDescriptor<T extends Directory>
         } catch (UnsupportedEncodingException ex) {
             return null;
         }
+    }
+
+    @NotNull
+    private static Charset getUnicodeCharset(@NotNull byte[] bytes)
+    {
+        // UTF_16 consumes the byte order mark in either order.
+        if (bytes.length >= 10 && ((bytes[8] == (byte)0xfe && bytes[9] == (byte)0xff)
+                                || (bytes[8] == (byte)0xff && bytes[9] == (byte)0xfe)))
+            return StandardCharsets.UTF_16;
+
+        // Some writers store big-endian text even in little-endian TIFFs.
+        // Look for two leading printable ASCII characters in big-endian
+        // order, keeping the existing little-endian default otherwise.
+        if (bytes.length >= 12 && bytes[8] == 0 && bytes[9] >= 32 && bytes[9] <= 126
+                               && bytes[10] == 0 && bytes[11] >= 32 && bytes[11] <= 126)
+            return StandardCharsets.UTF_16BE;
+
+        return StandardCharsets.UTF_16LE;
     }
 }

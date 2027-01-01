@@ -138,24 +138,58 @@ public class IsoSamplesTest
         // the fields of a sample entry, then a box of the format; a second entry is not kept
         byte[] fields = {0, 0, 0, 0, 0, 0, 0, 1};
         byte[] keys = box("keys", box("abcd", ascii("value")));
-        byte[] stsd = box("stsd", new byte[4], int32(2), box("mebx", fields, keys), box("mebx", new byte[8]));
+        byte[] entry = join(fields, keys);
+        byte[] extended = join(int32(1), ascii("mebx"), int64(16 + entry.length), entry);
+        for (byte[] first : Arrays.asList(box("mebx", entry), extended)) {
+            byte[] stsd = box("stsd", new byte[4], int32(2), first, box("mebx", new byte[8]));
+            assertSampleEntry(stsd, entry);
+        }
+    }
+
+    @Test
+    public void testAZeroSizeSampleEntryEndsAtItsDescriptionBox() throws Exception
+    {
+        byte[] entry = {0, 0, 0, 0, 0, 0, 0, 1};
+        byte[] stsd = box("stsd", new byte[4], int32(1), int32(0), ascii("mebx"), entry);
+        assertSampleEntry(stsd, entry);
+    }
+
+    @Test
+    public void testAZeroSizeSampleEntryInAnUnboundedDescriptionEndsAtEof() throws Exception
+    {
+        byte[] entry = {0, 0, 0, 0, 0, 0, 0, 1};
+        byte[] file = join(new byte[4], int32(1), int32(0), ascii("mebx"), entry);
+        for (String type : Arrays.asList("stsd", "stbl", "minf", "mdia", "trak", "moov"))
+            file = join(int32(0), ascii(type), file);
+        EntryRecorder recorder = new EntryRecorder();
+        List<String> errors = new ArrayList<String>();
+        read(file, recorder, errors);
+
+        assertEquals(2, recorder.whenAsked.size());
+        assertArrayEquals(entry, recorder.whenAsked.get(0));
+        assertArrayEquals(entry, recorder.whenAsked.get(1));
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    private static void assertSampleEntry(byte[] stsd, byte[] expected) throws Exception
+    {
         EntryRecorder recorder = new EntryRecorder();
         List<String> errors = new ArrayList<String>();
         read(fileWithSampleDescription(stsd), recorder, errors);
 
         // asked once the sample description is read and again once 'moov' is
         assertEquals(2, recorder.whenAsked.size());
-        assertArrayEquals(join(fields, keys), recorder.whenAsked.get(0));
-        assertArrayEquals(join(fields, keys), recorder.whenAsked.get(1));
+        assertArrayEquals(expected, recorder.whenAsked.get(0));
+        assertArrayEquals(expected, recorder.whenAsked.get(1));
         assertEquals(1, recorder.whenRead.size());
-        assertArrayEquals(join(fields, keys), recorder.whenRead.get(0));
+        assertArrayEquals(expected, recorder.whenRead.get(0));
         assertTrue(errors.toString(), errors.isEmpty());
     }
 
     @Test
     public void testASampleEntryIsKeptAsFarAsItsBoxHoldsIt() throws Exception
     {
-        // an entry that claims 1000 bytes in a box that holds 12 of it, then one without a size of its own
+        // an entry that claims 1000 bytes in a box that holds 12 of it, then one with an invalid size
         byte[] claimsMore = box("stsd", new byte[4], int32(1), int32(1000), ascii("mebx"), new byte[] {1, 2, 3, 4});
         EntryRecorder recorder = new EntryRecorder();
         List<String> errors = new ArrayList<String>();
@@ -177,13 +211,29 @@ public class IsoSamplesTest
     @Test
     public void testALargeSampleEntryIsKeptUpToItsLimit() throws Exception
     {
-        byte[] stsd = box("stsd", new byte[4], int32(1), box("mebx", new byte[100000]));
-        EntryRecorder recorder = new EntryRecorder();
-        List<String> errors = new ArrayList<String>();
-        read(fileWithSampleDescription(stsd), recorder, errors);
-        assertEquals(64 * 1024, recorder.whenAsked.get(0).length);
-        assertEquals(1, recorder.whenRead.size());
-        assertTrue(errors.toString(), errors.isEmpty());
+        byte[] entry = new byte[64 * 1024 + 1];
+        Arrays.fill(entry, (byte) 1);
+        byte[] type = ascii("mebx");
+        for (byte[] header : Arrays.asList(join(int32(8 + entry.length), type), join(int32(0), type),
+            join(int32(1), type, int64(Long.MAX_VALUE)))) {
+            assertSampleEntry(box("stsd", new byte[4], int32(1), header, entry), Arrays.copyOf(entry, 64 * 1024));
+        }
+    }
+
+    @Test
+    public void testInvalidExtendedSampleEntrySizeIsReported() throws Exception
+    {
+        for (long size : new long[] {15, Long.MIN_VALUE}) {
+            byte[] stsd = box("stsd", new byte[4], int32(1), int32(1), ascii("mebx"), int64(size), new byte[8]);
+            EntryRecorder recorder = new EntryRecorder();
+            List<String> errors = new ArrayList<String>();
+            read(fileWithSampleDescription(stsd), recorder, errors);
+
+            assertEquals(1, errors.size());
+            assertTrue(errors.get(0), errors.get(0).contains("Invalid large sample entry size"));
+            assertEquals(1, recorder.whenRead.size());
+            assertNull(recorder.whenRead.get(0));
+        }
     }
 
     @Test

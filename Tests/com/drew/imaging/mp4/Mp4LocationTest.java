@@ -20,6 +20,7 @@
 package com.drew.imaging.mp4;
 
 import com.drew.metadata.Metadata;
+import com.drew.metadata.mov.metadata.QuickTimeMetadataDirectory;
 import com.drew.metadata.mp4.Mp4Directory;
 import org.junit.Test;
 
@@ -106,6 +107,44 @@ public class Mp4LocationTest
         assertEquals(40.6894, directory.getDouble(Mp4Directory.TAG_LATITUDE), 1e-9);
         assertEquals(-74.0447, directory.getDouble(Mp4Directory.TAG_LONGITUDE), 1e-9);
         assertFalse(directory.containsTag(Mp4Directory.TAG_ALTITUDE));
+    }
+
+    @Test
+    public void testTheLocationOfApplesKeyIsRead() throws Exception
+    {
+        Metadata metadata = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(box("moov", locationKey("+4851.462-00217.700+035.5/"))));
+        Mp4Directory directory = metadata.getFirstDirectoryOfType(Mp4Directory.class);
+        assertEquals(48.8577, directory.getDouble(Mp4Directory.TAG_LATITUDE), 1e-9);
+        assertEquals(-2.2950, directory.getDouble(Mp4Directory.TAG_LONGITUDE), 1e-9);
+        assertEquals(35.5, directory.getDouble(Mp4Directory.TAG_ALTITUDE), 1e-9);
+        assertEquals("+4851.462-00217.700+035.5/",
+            metadata.getFirstDirectoryOfType(QuickTimeMetadataDirectory.class).getString(QuickTimeMetadataDirectory.TAG_LOCATION_ISO6709));
+        assertFalse(metadata.hasErrors());
+    }
+
+    @Test
+    public void testTheFirstOfUserDataAndApplesKeyIsTheLocation() throws Exception
+    {
+        byte[] file = box("moov", box("udta", xyz("+40.6894-074.0447/")), locationKey("+48.8577+002.2950+035.5/"));
+        Mp4Directory directory = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(file)).getFirstDirectoryOfType(Mp4Directory.class);
+        assertEquals(40.6894, directory.getDouble(Mp4Directory.TAG_LATITUDE), 1e-9);
+        assertFalse(directory.containsTag(Mp4Directory.TAG_ALTITUDE));
+
+        file = box("moov", locationKey("+48.8577+002.2950+035.5/"), box("udta", xyz("+40.6894-074.0447/")));
+        directory = Mp4MetadataReader.readMetadata(new ByteArrayInputStream(file)).getFirstDirectoryOfType(Mp4Directory.class);
+        assertEquals(48.8577, directory.getDouble(Mp4Directory.TAG_LATITUDE), 1e-9);
+        assertEquals(35.5, directory.getDouble(Mp4Directory.TAG_ALTITUDE), 1e-9);
+    }
+
+    /** A 'meta' of keys and values whose one key is Apple's location, with {@code text} as its value. */
+    private static byte[] locationKey(String text)
+    {
+        byte[] key = "com.apple.quicktime.location.ISO6709".getBytes(StandardCharsets.ISO_8859_1);
+        byte[] value = text.getBytes(StandardCharsets.ISO_8859_1);
+        return box("meta",
+            box("hdlr", new byte[8], "mdta".getBytes(StandardCharsets.ISO_8859_1), new byte[13]),
+            box("keys", new byte[] {0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, (byte) (8 + key.length)}, "mdta".getBytes(StandardCharsets.ISO_8859_1), key),
+            box("ilst", box("\0\0\0\1", box("data", new byte[] {0, 0, 0, 1, 0, 0, 0, 0}, value))));
     }
 
     @Test

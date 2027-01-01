@@ -57,7 +57,11 @@ box is read where its path says it is: an `hdlr` or `minf` box outside
 `moov/trak/mdia` does not start a media directory. A box with several readers is
 read into memory once, up to 64 MiB by default
 (`IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD`);
-`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. A walk
+`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. The
+limit also holds for a reader that takes a payload whole
+(`IsoBoxContext.payloadBytes`), as the `uuid` reader does: a larger box is
+reported and not read. A reader that streams (`IsoBoxContext.payload`) reads a
+payload of any size. A walk
 reports at most 100 problems per file (`IsoBoxContext.MAX_ERRORS`); one notice
 then says that the rest are dropped.
 [Canon CR3](CR3.md) describes the limits and end-of-input behavior of the shared
@@ -70,8 +74,13 @@ or `musi`, gets one media directory of the matching type (`Mp4SoundDirectory`,
 `Mp4TimecodeDirectory`, `Mp4SubtitleDirectory`, `Mp4MusicDirectory`); tracks of
 other handler types get none. Media header values are kept per track, so a track
 without `mdhd` does not take the values of the track before it, and the track's
-`mdhd` is applied whether it comes before or after its `hdlr`. A language code
-of all zero bits is left out. Each `uuid` box at the top level, in `moov` or in
+`mdhd` is applied whether it comes before or after its `hdlr`. The language of
+`mdhd` is read as an ISO 639-2/T code (`Mp4MediaDirectory.TAG_LANGUAGE_CODE`)
+from either of its two forms, which `IsoLanguageCode` decodes: three letters
+packed into 15 bits, or, as QuickTime writes it, a Macintosh language code
+below 0x400, where 0 is English and 11 Japanese. A field that names no
+language is left out: an unassigned Macintosh code, 0x7FFF (unspecified), or
+packed values that are not letters. Each `uuid` box at the top level, in `moov` or in
 `trak` gets one `Mp4UuidBoxDirectory`.
 
 ## What Java reads from QuickTime's side of the format
@@ -79,6 +88,8 @@ of all zero bits is left out. Each `uuid` box at the top level, in `moov` or in
 MP4 and QuickTime files share these readers, so an MP4 file gets what a
 QuickTime file gets:
 
+- The shared Java `mvhd` reader decodes preferred volume as signed 8.8
+  fixed-point (`0x0100` is full volume).
 - `mvhd` fills `Mp4Directory` with QuickTime's preview, poster, selection and
   current times, which ISO/IEC 14496-12 leaves pre-defined. The video sample
   description gives `Mp4VideoDirectory` the vendor, temporal and spatial quality
@@ -89,14 +100,38 @@ QuickTime file gets:
   also when none of its values has a tag. Value types read from `mdta`: UTF-8
   strings (1), JPEG, PNG and BMP data (13, 14, 27), signed integers of one to
   four or of eight bytes (21), unsigned integers of up to four bytes (22),
-  32-bit floats (23), and arrays of 32-bit integers (30). An integer of another
-  size is reported as an error.
-- `XMP_` wherever a file-level atom can be adds an XMP directory; Canon's `CNTH`
-  gives `Mp4Directory` the date and time of its Exif thumbnail.
+  32-bit floats (23), 64-bit floats (24), arrays of 32-bit integers (30), and
+  the integers of one size each: signed of 8, 16, 32 and 64 bits (65, 66, 67,
+  74) and unsigned of the same widths (75 to 78). An integer an `int` holds is
+  set as one and a wider one as a `long`, which for type 78 holds the 64 bits.
+  An integer of another size, and a value of the types 24 and 65 to 78 that is
+  not as long as its type, is reported as an error.
+- A key of `keys` without a tag, such as `com.android.version`, is
+  kept by name in `QuickTimeMetadataDirectory.TAG_OTHER_KEYS`: a list of
+  `KeyValuePair` in the order of the file, as `PngDirectory` keeps textual
+  chunks, with the value as text. Only values that are text or a number are
+  kept; a directory without such a key has no list.
+  `QuickTimeMetadataDirectory.getKey(tag)` is the reverse of `getTagType(key)`,
+  so that every value of the directory can be named as the file names it.
+- The values of an iTunes-style list (`mdir`) are read by the same type
+  indicator, so text is UTF-8 and a flag, count or ID with an integer type is a
+  number (`cpil`, `tmpo`, `stik`, `plID` and others). Where the indicator is 0,
+  the implicit type, the atom decides: `trkn` and `disk` are a number and a
+  count as two integers, `gnre` is a genre number, the flag and ID atoms are an
+  unsigned integer of up to four bytes, and anything else is text. `covr` is the
+  bytes of the image whatever its indicator says. A value of a type that is not
+  read is kept as the text of its bytes, as all values of such a list were
+  before. `xid ` is the vendor identifier.
+- String, image and variable-length array values larger than the walk's buffer
+  limit are skipped with an error.
+- `XMP_` wherever a file-level atom can be, including in top-level `udta`, adds
+  an XMP directory; Canon's `CNTH` at those same paths gives `Mp4Directory` the
+  date and time of its Exif thumbnail.
 - Text, subtitle and timecode tracks get the values of QuickTime's sample
   descriptions (entries of the formats `text`, `tx3g` and `tmcd`; an entry of
   another format, such as `wvtt`, has other fields and is not read) and of the
-  timecode media information atom (`tcmi`).
+  timecode media information atom (`tcmi`). The `tx3g` foreground color is
+  stored as four unsigned 8-bit components in RGBA order.
 - The movie of an Apple Live Photo gets a `QuickTimeLivePhotoDirectory` of
   `Source/com/drew/metadata/mov/metadata/` with the time of the still image in
   the movie, in seconds, as a rational. It comes from the timed metadata track
@@ -142,13 +177,24 @@ system entry is not entered: where its boxes start depends on the original
 format, which is only known from inside them. Further sample entries of a track
 are not read.
 
+The raw format tags (`Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW`,
+`Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW`) and the protection scheme hold the
+four bytes of their code as four characters (ISO-8859-1). Their description is
+the code itself when it is printable ASCII, and the hex of its bytes otherwise,
+such as `0x00000000` for an entry type of four zero bytes.
+
 The location in `udta/©xyz` is an ISO 6709 string. Its latitude and longitude
 are read in all three forms, degrees (`+48.8577`), degrees and minutes
 (`+4851.462`), and degrees, minutes and seconds (`+485127.72`), told apart by
 the number of digits before the decimal marker, a point or a comma, and stored
 in degrees. When the string has a third coordinate, `Mp4Directory.TAG_ALTITUDE`
-holds it. When a file has several such boxes, the first with coordinates gives
-all three values and the others are not read.
+holds it. Apple writes the same string as the value of the key
+`com.apple.quicktime.location.ISO6709` of a `meta` with keys and values, and it
+is read from there in the same way; the string itself stays in
+`QuickTimeMetadataDirectory.TAG_LOCATION_ISO6709`. When a file has several
+locations, the first with coordinates gives all three values and the others
+are not read. `QuickTimeMetadataReader` gives these three values to no
+directory, as the QuickTime directories have no tags for them.
 
 ## Java UUID payloads
 
@@ -190,10 +236,11 @@ composition or presentation time that does not fit a signed 64-bit number is
 -1 as well.
 
 `Track.getSampleEntry()` gives a sample reader the track's first sample
-description after its size and type, for what the format keeps there and the
-samples need, such as the NAL length size in `avcC` or the keys of a `mebx`
-entry. At most 64 KiB of it are kept, and only for a track a sample reader
-accepts.
+description after its size, type and any 64-bit extended size, for what the
+format keeps there and the samples need, such as the NAL length size in `avcC`
+or the keys of a `mebx` entry. A zero-size entry is tolerated up to the end of
+`stsd`, never past it. At most 64 KiB are kept, and only for a track a sample
+reader accepts. Sample readers must treat the returned array as read-only.
 
 Known limits:
 

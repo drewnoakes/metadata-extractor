@@ -19,6 +19,7 @@
  */
 package com.drew.metadata.mp4.media;
 
+import com.drew.lang.annotations.Nullable;
 import com.drew.metadata.mp4.Mp4Directory;
 
 import java.util.HashMap;
@@ -43,5 +44,25 @@ public abstract class Mp4MediaDirectory extends Mp4Directory
         map.put(TAG_DURATION, "Duration");
         map.put(TAG_LANGUAGE_CODE, "ISO 639-2 Language Code");
         map.put(TAG_PROTECTION_SCHEME, "Protection Scheme");
+    }
+
+    /**
+     * A four-character code as it is when its characters are printable ASCII, else the hex of
+     * its bytes, such as {@code 0x00000000}.
+     */
+    @Nullable
+    static String describeCode(@Nullable String code)
+    {
+        if (code == null)
+            return null;
+        boolean printable = true;
+        for (int i = 0; i < code.length() && printable; i++)
+            printable = code.charAt(i) >= 0x20 && code.charAt(i) <= 0x7E;
+        if (printable)
+            return code;
+        StringBuilder hex = new StringBuilder("0x");
+        for (int i = 0; i < code.length(); i++)
+            hex.append(String.format("%02X", code.charAt(i) & 0xFF));
+        return hex.toString();
     }
 }
