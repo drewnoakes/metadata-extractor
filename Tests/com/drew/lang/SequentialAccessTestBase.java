@@ -236,6 +236,95 @@ public abstract class SequentialAccessTestBase
     }
 
     @Test
+    public void testGetNullTerminatedBytesWithLargeLimit() throws IOException
+    {
+        SequentialReader reader = createReader(new byte[]{0x41, 0, 0x42});
+        assertArrayEquals(new byte[]{0x41}, reader.getNullTerminatedBytes(Integer.MAX_VALUE, false));
+        assertEquals(2, reader.getPosition());
+        assertEquals(0x42, reader.getByte());
+    }
+
+    @Test
+    public void testGetNullTerminatedBytesBoundaries() throws IOException
+    {
+        byte[][] inputs = { { 9 }, { 0, 9 }, { 0x41, 0, 9 }, { 0x41, 0x42, 9 }, { 0x41, 0, 8, 9 } };
+        int[] limits = { 0, 1, 2, 2, 3 };
+        byte[][] expected = { {}, {}, { 0x41 }, { 0x41, 0x42 }, { 0x41 } };
+        for (boolean moveToMaxLength : new boolean[]{false, true}) {
+            for (int i = 0; i < inputs.length; i++) {
+                SequentialReader reader = createReader(inputs[i]);
+                assertArrayEquals(expected[i], reader.getNullTerminatedBytes(limits[i], moveToMaxLength));
+                int position = moveToMaxLength ? limits[i] : Math.min(limits[i], expected[i].length + 1);
+                assertEquals(position, reader.getPosition());
+                assertEquals(inputs[i][position], reader.getByte());
+            }
+        }
+    }
+
+    @Test
+    public void testGetNullTerminatedBytesLongName() throws IOException
+    {
+        byte[] name = new byte[513];
+        for (int i = 0; i < name.length; i++)
+            name[i] = (byte)(1 + i % 255);
+        byte[] input = new byte[name.length + 2];
+        System.arraycopy(name, 0, input, 0, name.length);
+        input[input.length - 1] = 9;
+        for (boolean moveToMaxLength : new boolean[]{false, true}) {
+            SequentialReader reader = createReader(input);
+            assertArrayEquals(name, reader.getNullTerminatedBytes(name.length + 1, moveToMaxLength));
+            assertEquals(name.length + 1, reader.getPosition());
+            assertEquals(9, reader.getByte());
+        }
+    }
+
+    @Test
+    public void testGetNullTerminatedBytesSpanningBufferGrowth() throws IOException
+    {
+        byte[] name = new byte[2500];
+        for (int i = 0; i < name.length; i++)
+            name[i] = (byte)(1 + i % 255);
+
+        // Terminated, followed by padding longer than the initial buffer
+        byte[] input = new byte[name.length + 3000 + 1];
+        System.arraycopy(name, 0, input, 0, name.length);
+        input[input.length - 1] = 9;
+        for (boolean moveToMaxLength : new boolean[]{false, true}) {
+            SequentialReader reader = createReader(input);
+            assertArrayEquals(name, reader.getNullTerminatedBytes(name.length + 3000, moveToMaxLength));
+            assertEquals(moveToMaxLength ? name.length + 3000 : name.length + 1, reader.getPosition());
+        }
+
+        // Unterminated, filling the maximum exactly
+        input = new byte[name.length + 1];
+        System.arraycopy(name, 0, input, 0, name.length);
+        input[name.length] = 9;
+        for (boolean moveToMaxLength : new boolean[]{false, true}) {
+            SequentialReader reader = createReader(input);
+            assertArrayEquals(name, reader.getNullTerminatedBytes(name.length, moveToMaxLength));
+            assertEquals(name.length, reader.getPosition());
+            assertEquals(9, reader.getByte());
+        }
+    }
+
+    @Test
+    public void testGetNullTerminatedBytesTruncated() throws IOException
+    {
+        for (boolean moveToMaxLength : new boolean[]{false, true}) {
+            try {
+                createReader(new byte[]{0x41}).getNullTerminatedBytes(3, moveToMaxLength);
+                fail("Expected IOException for a truncated name");
+            } catch (IOException expected) {
+            }
+        }
+        try {
+            createReader(new byte[]{0x41, 0}).getNullTerminatedBytes(3, true);
+            fail("Expected IOException for truncated padding");
+        } catch (IOException expected) {
+        }
+    }
+
+    @Test
     public void testGetNullTerminatedString() throws IOException
     {
         byte[] bytes = new byte[]{0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47};
@@ -348,6 +437,55 @@ public abstract class SequentialAccessTestBase
             createReader(new byte[50]).getBytes(51);
             fail("Expecting exception");
         } catch (EOFException ignored) {}
+    }
+
+    @Test
+    public void testGetBytesUsesIndependentSourcePositionAndDestinationOffset() throws IOException
+    {
+        SequentialReader reader = createReader(new byte[]{1, 2, 3});
+        reader.skip(1);
+        byte[] destination = new byte[8];
+        reader.getBytes(destination, 5, 2);
+        assertArrayEquals(new byte[]{0, 0, 0, 0, 0, 2, 3, 0}, destination);
+
+        try {
+            reader.getBytes(destination, 0, 1);
+            fail("Expected EOF at the source position");
+        } catch (EOFException ignored) {}
+    }
+
+    @Test
+    public void testGetBytesRejectsInvalidDestinationRangeBeforeReading() throws IOException
+    {
+        SequentialReader reader = createReader(new byte[]{1});
+        byte[] destination = new byte[2];
+        for (int[] range : new int[][]{{1, 2}, {3, 0}, {Integer.MAX_VALUE, 1}}) {
+            try {
+                reader.getBytes(destination, range[0], range[1]);
+                fail("Expected invalid destination range to be rejected");
+            } catch (IndexOutOfBoundsException ignored) {}
+        }
+        assertEquals(0, reader.getPosition());
+        assertArrayEquals(new byte[2], destination);
+        assertEquals(1, reader.getByte());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testGetBytesWithNegativeCountThrows() throws IOException
+    {
+        createReader(new byte[1]).getBytes(-1);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testGetBytesWithNegativeOffsetThrows() throws IOException
+    {
+        createReader(new byte[1]).getBytes(new byte[1], -1, 1);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testGetBytesWithNegativeCountInOverloadThrows() throws IOException
+    {
+        createReader(new byte[1]).getBytes(new byte[1], 0, -1);
     }
 
     @Test

@@ -69,7 +69,10 @@ a callback, in the same pass. The CR3 layout is the standard ISO layout
 descends only into containers on the way to a registered path and skips everything
 else unread. A box with several readers is read into memory once, up to 64 MiB by
 default (`IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD`);
-`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. A walk
+`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. The
+limit also holds for a reader that takes a payload whole
+(`IsoBoxContext.payloadBytes`), as the readers of the Canon UUID boxes do: a
+larger box is reported and not read. A walk
 reports at most 100 problems per file (`IsoBoxContext.MAX_ERRORS`); one notice
 then says that the rest are dropped.
 

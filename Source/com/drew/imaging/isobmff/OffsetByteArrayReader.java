@@ -42,23 +42,6 @@ final class OffsetByteArrayReader extends SequentialByteArrayReader
     }
 
     @Override
-    @NotNull
-    public byte[] getBytes(int count) throws IOException
-    {
-        if (count < 0)
-            throw new IOException("Read count must be zero or greater: " + count);
-        return super.getBytes(count);
-    }
-
-    @Override
-    public void getBytes(@NotNull byte[] buffer, int offset, int count) throws IOException
-    {
-        if (count < 0)
-            throw new IOException("Read count must be zero or greater: " + count);
-        super.getBytes(buffer, offset, count);
-    }
-
-    @Override
     public int getBytesUpTo(@NotNull byte[] buffer, int offset, int count) throws IOException
     {
         if (count < 0)

@@ -251,11 +251,24 @@ public final class IsoBoxIterator
     @NotNull
     public byte[] payloadBytes() throws IOException
     {
+        return payloadBytes(Long.MAX_VALUE);
+    }
+
+    /** As {@link #payloadBytes()}, failing when more than {@code maxBytes} are left of the payload. */
+    @NotNull
+    byte[] payloadBytes(long maxBytes) throws IOException
+    {
         IsoBox box = current();
         payload();
         BoundedSequentialReader payload = _payload;
-        if (_payloadEnd == -1)
-            return readToEnd(payload, MAX_EOF_PAYLOAD_SIZE, "EOF-terminated box payload exceeds the 16 MiB limit");
+        if (_payloadEnd == -1) {
+            if (maxBytes >= MAX_EOF_PAYLOAD_SIZE)
+                return readToEnd(payload, MAX_EOF_PAYLOAD_SIZE, "EOF-terminated box payload exceeds the 16 MiB limit");
+            return readToEnd(payload, maxBytes, "payload is larger than the " + maxBytes + " bytes that may be read into memory");
+        }
+        if (box.payloadSize - payload.getPosition() > maxBytes)
+            throw new IOException("payload of " + (box.payloadSize - payload.getPosition()) + " bytes is larger than the "
+                + maxBytes + " bytes that may be read into memory");
         byte[] untouched = payload.takeUntouched();
         if (untouched != null)
             return untouched;

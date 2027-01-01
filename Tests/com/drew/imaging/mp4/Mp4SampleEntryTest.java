@@ -112,6 +112,42 @@ public class Mp4SampleEntryTest
     }
 
     @Test
+    public void testACodeThatIsNotPrintableIsDescribedInHex() throws Exception
+    {
+        byte[] sinf = box("sinf", box("frma", ascii("\u00A9abc")), box("schm", int32(0), int32(1), int32(0x10000)));
+        Metadata metadata = read(box("moov",
+            trak("vide", box("\0\0\0\0", new byte[78])),
+            trak("soun", soundEntry("\u00A9abc", 0)),
+            trak("soun", soundEntry("enca", 0, sinf))));
+
+        Mp4VideoDirectory video = metadata.getFirstDirectoryOfType(Mp4VideoDirectory.class);
+        assertEquals("\0\0\0\0", video.getString(Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW));
+        assertEquals("0x00000000", video.getDescription(Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW));
+
+        List<Mp4SoundDirectory> sound = new ArrayList<Mp4SoundDirectory>(metadata.getDirectoriesOfType(Mp4SoundDirectory.class));
+        assertEquals("\u00A9abc", sound.get(0).getString(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW));
+        assertEquals("0xA9616263", sound.get(0).getDescription(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW));
+        assertEquals("0xA9616263", sound.get(1).getDescription(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW));
+        assertEquals("0x00000001", sound.get(1).getDescription(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+        assertFalse(metadata.hasErrors());
+    }
+
+    @Test
+    public void testAPrintableCodeIsDescribedAsItIs() throws Exception
+    {
+        byte[] sinf = box("sinf", box("frma", ascii("avc1")), box("schm", int32(0), ascii("cenc"), int32(0x10000)));
+        Metadata metadata = read(box("moov", trak("vide", box("encv", new byte[78], sinf)), trak("soun", soundEntry("mp4a", 0)), trak("soun", soundEntry("ac-3", 0))));
+
+        Mp4VideoDirectory video = metadata.getFirstDirectoryOfType(Mp4VideoDirectory.class);
+        assertEquals("avc1", video.getDescription(Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW));
+        assertEquals("cenc", video.getDescription(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+        List<Mp4SoundDirectory> sound = new ArrayList<Mp4SoundDirectory>(metadata.getDirectoriesOfType(Mp4SoundDirectory.class));
+        assertEquals("mp4a", sound.get(0).getDescription(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW));
+        assertEquals("ac-3", sound.get(1).getDescription(Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW));
+        assertFalse(sound.get(0).containsTag(Mp4MediaDirectory.TAG_PROTECTION_SCHEME));
+    }
+
+    @Test
     public void testProtectedEntryWithoutSchemeInformationIsItsOwnScheme() throws Exception
     {
         Metadata metadata = read(box("moov", trak("soun", soundEntry("drms", 0))));

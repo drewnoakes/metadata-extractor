@@ -191,6 +191,7 @@ final class BoundedSequentialReader extends SequentialReader
     @NotNull
     public byte[] getBytes(int count) throws IOException
     {
+        validateCount(count);
         require(count);
         SequentialReader source = source();
         try {
@@ -214,6 +215,7 @@ final class BoundedSequentialReader extends SequentialReader
     @Override
     public void getBytes(@NotNull byte[] buffer, int offset, int count) throws IOException
     {
+        validateBufferRange(buffer.length, offset, count);
         require(count);
         try {
             source().getBytes(buffer, offset, count);

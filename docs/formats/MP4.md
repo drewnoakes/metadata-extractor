@@ -57,7 +57,11 @@ box is read where its path says it is: an `hdlr` or `minf` box outside
 `moov/trak/mdia` does not start a media directory. A box with several readers is
 read into memory once, up to 64 MiB by default
 (`IsoBoxReaders.DEFAULT_MAX_BUFFERED_PAYLOAD`);
-`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. A walk
+`IsoBoxReaders.withMaxBufferedPayload` gives a compiled walk another limit. The
+limit also holds for a reader that takes a payload whole
+(`IsoBoxContext.payloadBytes`), as the `uuid` reader does: a larger box is
+reported and not read. A reader that streams (`IsoBoxContext.payload`) reads a
+payload of any size. A walk
 reports at most 100 problems per file (`IsoBoxContext.MAX_ERRORS`); one notice
 then says that the rest are dropped.
 [Canon CR3](CR3.md) describes the limits and end-of-input behavior of the shared
@@ -79,6 +83,8 @@ of all zero bits is left out. Each `uuid` box at the top level, in `moov` or in
 MP4 and QuickTime files share these readers, so an MP4 file gets what a
 QuickTime file gets:
 
+- The shared Java `mvhd` reader decodes preferred volume as signed 8.8
+  fixed-point (`0x0100` is full volume).
 - `mvhd` fills `Mp4Directory` with QuickTime's preview, poster, selection and
   current times, which ISO/IEC 14496-12 leaves pre-defined. The video sample
   description gives `Mp4VideoDirectory` the vendor, temporal and spatial quality
@@ -90,13 +96,16 @@ QuickTime file gets:
   strings (1), JPEG, PNG and BMP data (13, 14, 27), signed integers of one to
   four or of eight bytes (21), unsigned integers of up to four bytes (22),
   32-bit floats (23), and arrays of 32-bit integers (30). An integer of another
-  size is reported as an error.
-- `XMP_` wherever a file-level atom can be adds an XMP directory; Canon's `CNTH`
-  gives `Mp4Directory` the date and time of its Exif thumbnail.
+  size is reported as an error. String, image and array values larger than the
+  walk's buffer limit are skipped with an error.
+- `XMP_` wherever a file-level atom can be, including in top-level `udta`, adds
+  an XMP directory; Canon's `CNTH` at those same paths gives `Mp4Directory` the
+  date and time of its Exif thumbnail.
 - Text, subtitle and timecode tracks get the values of QuickTime's sample
   descriptions (entries of the formats `text`, `tx3g` and `tmcd`; an entry of
   another format, such as `wvtt`, has other fields and is not read) and of the
-  timecode media information atom (`tcmi`).
+  timecode media information atom (`tcmi`). The `tx3g` foreground color is
+  stored as four unsigned 8-bit components in RGBA order.
 - The movie of an Apple Live Photo gets a `QuickTimeLivePhotoDirectory` of
   `Source/com/drew/metadata/mov/metadata/` with the time of the still image in
   the movie, in seconds, as a rational. It comes from the timed metadata track
@@ -127,6 +136,12 @@ from `sinf/frma` replaces the entry type in the format tags. A protected text or
 system entry is not entered: where its boxes start depends on the original
 format, which is only known from inside them. Further sample entries of a track
 are not read.
+
+The raw format tags (`Mp4SoundDirectory.TAG_AUDIO_FORMAT_RAW`,
+`Mp4VideoDirectory.TAG_COMPRESSION_TYPE_RAW`) and the protection scheme hold the
+four bytes of their code as four characters (ISO-8859-1). Their description is
+the code itself when it is printable ASCII, and the hex of its bytes otherwise,
+such as `0x00000000` for an entry type of four zero bytes.
 
 The location in `udta/©xyz` is an ISO 6709 string. Its latitude and longitude
 are read in all three forms, degrees (`+48.8577`), degrees and minutes
@@ -174,6 +189,13 @@ several edits hold a sample, the first in the list presents it. The list is
 resolved once per track, so a sample finds its edit without walking the list. A
 composition or presentation time that does not fit a signed 64-bit number is
 -1 as well.
+
+`Track.getSampleEntry()` gives a sample reader the track's first sample
+description after its size, type and any 64-bit extended size, for what the
+format keeps there and the samples need, such as the NAL length size in `avcC`
+or the keys of a `mebx` entry. A zero-size entry is tolerated up to the end of
+`stsd`, never past it. At most 64 KiB are kept, and only for a track a sample
+reader accepts. Sample readers must treat the returned array as read-only.
 
 Known limits:
 
