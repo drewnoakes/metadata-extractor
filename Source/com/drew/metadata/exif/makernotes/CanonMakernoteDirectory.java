@@ -785,9 +785,22 @@ public class CanonMakernoteDirectory extends Directory
                 // number of bytes read can vary.
 
                 int[] values = (int[])array;
+                if (values.length == 0)
+                {
+                    addError("Canon AF Info array is empty.");
+                    break;
+                }
                 int numafpoints = values[0];
+                int length = values.length;
+                // The count comes from the file, and sizes the arrays created below
+                if (numafpoints < 0 || numafpoints > values.length)
+                {
+                    addError("Invalid number of AF points: " + numafpoints);
+                    // Keep only the values that precede the per-point data
+                    length = Math.min(length, AFInfo.TAG_AF_AREA_X_POSITIONS - AFInfo.OFFSET);
+                }
                 int tagnumber = 0;
-                for (int i = 0; i < values.length; i++)
+                for (int i = 0; i < length; i++)
                 {
                     // These two tags store 'numafpoints' bytes of data in the array
                     if (AFInfo.OFFSET + tagnumber == AFInfo.TAG_AF_AREA_X_POSITIONS ||

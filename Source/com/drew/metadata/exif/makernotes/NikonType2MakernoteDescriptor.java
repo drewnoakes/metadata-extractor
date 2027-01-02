@@ -332,6 +332,8 @@ public class NikonType2MakernoteDescriptor extends TagDescriptor<NikonType2Maker
         int[] values = _directory.getIntArray(TAG_ISO_1);
         if (values == null)
             return null;
+        if (values.length < 2)
+            return super.getDescription(TAG_ISO_1);
         if (values[0] != 0 || values[1] == 0)
             return "Unknown (" + _directory.getString(TAG_ISO_1) + ")";
         return "ISO " + values[1];

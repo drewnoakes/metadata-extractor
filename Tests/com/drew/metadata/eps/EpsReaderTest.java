@@ -217,6 +217,38 @@ public class EpsReaderTest
         }
     }
 
+    @Test
+    public void testMalformedImageDataIsReported() throws Exception
+    {
+        String[] invalid = { "", "1000", "1000 1000 8", "x 1000 8 3", "1000 99999999999 8 3", "1000 1000 8 ?" };
+        for (String imageData : invalid) {
+            EpsDirectory directory = processImageData(imageData);
+            assertEquals(imageData, 1, directory.getErrorCount());
+            assertEquals(imageData, directory.getString(EpsDirectory.TAG_IMAGE_DATA));
+            assertFalse(imageData, directory.containsTag(EpsDirectory.TAG_IMAGE_WIDTH));
+            // The comments that follow are still read
+            assertEquals(imageData, "abc", directory.getString(EpsDirectory.TAG_TITLE));
+        }
+    }
+
+    @Test
+    public void testImageDataWithRepeatedSpaces() throws Exception
+    {
+        EpsDirectory directory = processImageData("1000  500 8   3 1 1000 7 \"beginimage\"");
+        assertFalse(directory.hasErrors());
+        assertEquals(1000, directory.getInt(EpsDirectory.TAG_IMAGE_WIDTH));
+        assertEquals(500, directory.getInt(EpsDirectory.TAG_IMAGE_HEIGHT));
+        assertEquals(3, directory.getInt(EpsDirectory.TAG_COLOR_TYPE));
+    }
+
+    private static EpsDirectory processImageData(String imageData) throws Exception
+    {
+        String eps = "%!PS-Adobe-3.0 EPSF-3.0\n%ImageData: " + imageData + "\n%%Title: abc\nend\n";
+        Metadata metadata = new Metadata();
+        new EpsReader().extract(new ByteArrayInputStream(eps.getBytes(StandardCharsets.US_ASCII)), metadata);
+        return metadata.getFirstDirectoryOfType(EpsDirectory.class);
+    }
+
     private static byte[] epsPreview(byte[] tiff)
     {
         byte[] postscript = "%!PS\nend\n".getBytes(StandardCharsets.US_ASCII);

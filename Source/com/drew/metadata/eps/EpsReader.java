@@ -198,11 +198,24 @@ public class EpsReader
         // %ImageData: 1000 1000 8 3 1 1000 7 "beginimage"
         directory.setString(EpsDirectory.TAG_IMAGE_DATA, imageData.trim());
 
-        String[] imageDataParts = imageData.split(" ");
+        String[] imageDataParts = imageData.trim().split("\\s+");
 
-        int width = Integer.parseInt(imageDataParts[0]);
-        int height = Integer.parseInt(imageDataParts[1]);
-        int colorType = Integer.parseInt(imageDataParts[3]);
+        if (imageDataParts.length < 4) {
+            directory.addError("Too few values in %ImageData comment");
+            return;
+        }
+
+        int width;
+        int height;
+        int colorType;
+        try {
+            width = Integer.parseInt(imageDataParts[0]);
+            height = Integer.parseInt(imageDataParts[1]);
+            colorType = Integer.parseInt(imageDataParts[3]);
+        } catch (NumberFormatException e) {
+            directory.addError("Invalid number in %ImageData comment");
+            return;
+        }
 
         // Only add values that are not already present
         if (!directory.containsTag(EpsDirectory.TAG_IMAGE_WIDTH))
