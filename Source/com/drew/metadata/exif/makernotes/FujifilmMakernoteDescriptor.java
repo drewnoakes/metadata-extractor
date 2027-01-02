@@ -181,10 +181,11 @@ public class FujifilmMakernoteDescriptor extends TagDescriptor<FujifilmMakernote
             case 0x180: return "Medium Low";
             case 0x200: return "Low";
             case 0x300: return "None (B&W)";
-            case 0x301: return "B&W Green Filter";
+            case 0x301: return "B&W Red Filter";
             case 0x302: return "B&W Yellow Filter";
-            case 0x303: return "B&W Blue Filter";
+            case 0x303: return "B&W Green Filter";
             case 0x304: return "B&W Sepia";
+            case 0x310: return "B&W Sepia";
             case 0x8000: return "Film Simulation";
             default:
                 return "Unknown (" + value + ")";
