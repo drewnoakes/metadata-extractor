@@ -50,7 +50,14 @@ empty documents. Review code, tests, and specifications before adding claims.
 Both agents prepare changes and PR content locally. Obtain explicit per-action
 user approval before any push, PR creation, comment, or other shared write.
 
-# Test assets
+# Testing
+
+Do not add unit tests solely for reference data, such as tag names, enum values,
+or mappings from metadata values to descriptive labels. Verify corrections to
+that data against an authoritative reference instead. Test parsing, lookup, and
+other non-trivial behavior when it changes, including relevant edge cases.
+
+## Test assets
 
 Do not add binary files or image fixtures to this repository, including under
 `Tests/Data`. All new image and media samples belong in the optional
