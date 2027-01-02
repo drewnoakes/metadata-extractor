@@ -48,9 +48,11 @@ other agents unless the user requests it.
 1. Fix supported gaps at their true source with focused, idiomatic changes.
    Preserve public API compatibility and useful partial metadata. Port relevant
    cases, not whole files. If behavior must change intentionally, explain why.
-2. Add small, self-contained regression tests in each affected implementation.
-   Assert exact values, types where meaningful, directory relationships, and
-   diagnostics. Include boundary and malformed cases related to the fix.
+2. Add small, self-contained regression tests for changed behavior in each
+   affected implementation, but do not add tests solely for reference data
+   (see `AGENTS.md`). Assert exact values, types where meaningful, directory
+   relationships, and diagnostics. Include boundary and malformed cases related
+   to the fix where applicable.
    Do not add new binary fixtures or encoded whole-media blobs to implementation
    repositories. Use shared synthetic bytes or the optional sample corpus.
 3. Read the corpus's `AGENTS.md` and `README.md` before using its tooling.
